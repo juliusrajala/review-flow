@@ -1,0 +1,77 @@
+{
+  "name": "review-changes",
+  "displayName": "Review Changes",
+  "publisher": "local",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.151.0"
+  },
+  "main": "./extension.js",
+  "extensionDependencies": [
+    "vscode.git"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Review Changes",
+      "properties": {
+        "reviewChanges.showFolderIndicators": {
+          "type": "boolean",
+          "default": false,
+          "description": "Always show change and comment counts on folders and repositories. Otherwise, show them on hover or keyboard focus."
+        },
+        "reviewChanges.submitOnEnter": {
+          "type": "boolean",
+          "default": true,
+          "description": "Press Enter to post a local review comment or reply. Press Shift+Enter for a new line. Turn this off to use Ctrl+Enter to post."
+        }
+      }
+    },
+    "keybindings": [
+      {
+        "key": "enter",
+        "command": "editor.action.submitComment",
+        "when": "commentEditorFocused && commentController == reviewChanges && config.reviewChanges.submitOnEnter && !suggestWidgetVisible && !isComposing"
+      },
+      {
+        "key": "shift+enter",
+        "command": "type",
+        "args": { "text": "\n" },
+        "when": "commentEditorFocused && commentController == reviewChanges && config.reviewChanges.submitOnEnter && !isComposing"
+      }
+    ],
+    "commands": [
+      { "command": "reviewChanges.submit", "title": "Post Local Comment" },
+      { "command": "reviewChanges.resolve", "title": "Resolve Local Thread", "icon": "$(check)" }
+    ],
+    "menus": {
+      "comments/commentThread/context": [
+        { "command": "reviewChanges.submit", "when": "commentController == reviewChanges", "group": "inline@1" }
+      ],
+      "comments/commentThread/title": [
+        { "command": "reviewChanges.resolve", "when": "commentController == reviewChanges && commentThread == localOpen", "group": "inline@1" }
+      ],
+      "commandPalette": [
+        { "command": "reviewChanges.submit", "when": "false" },
+        { "command": "reviewChanges.resolve", "when": "false" }
+      ]
+    },
+    "views": {
+      "scm": [
+        {
+          "id": "local.reviewChanges",
+          "type": "webview",
+          "name": "Review Changes",
+          "visibility": "collapsed"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

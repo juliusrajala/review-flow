@@ -1,0 +1,111 @@
+body {
+  padding: 0;
+  margin: 0;
+  background: var(--vscode-sideBar-background);
+  color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+  font: var(--vscode-font-size, 13px) var(--vscode-font-family, sans-serif);
+  user-select: none;
+}
+#message:not(:empty) { padding: 8px 12px; color: var(--vscode-descriptionForeground); }
+#tree {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content max-content 2.4em;
+}
+[role=treeitem] {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  height: 22px;
+  cursor: pointer;
+  outline-offset: -1px;
+}
+[role=treeitem][aria-selected=true] {
+  background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-list-inactiveSelectionForeground, inherit);
+}
+[role=treeitem]:hover { background: var(--vscode-list-hoverBackground); }
+[role=treeitem]:focus { background: var(--vscode-list-activeSelectionBackground); outline: 1px solid var(--vscode-focusBorder); }
+#tree:not(.show-folder-indicators) .folder:not(:hover):not(:focus-within) :is(.threads, .added, .removed) {
+  visibility: hidden;
+}
+.review {
+  border: none;
+  background: transparent;
+  color: var(--vscode-icon-foreground, currentColor);
+  font-size: 15px;
+  cursor: pointer;
+  padding: 0;
+  border-radius: 3px;
+  height: 20px;
+}
+.review:hover { background: var(--vscode-toolbar-hoverBackground); }
+.folder:not([aria-level="1"]):not(:hover):not(:focus-within) .review { visibility: hidden; }
+.name {
+  --indent: calc(6px + var(--depth) * 16px);
+  position: relative;
+  padding-left: calc(var(--indent) + 16px);
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+  line-height: 22px;
+}
+.folder .name::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--indent) + 4px);
+  top: 7px;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  opacity: .8;
+  transform: rotate(45deg);
+}
+[aria-expanded=true] .name::before { transform: translateY(-1px) rotate(135deg); }
+.name img {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.file .name:not(:has(img))::before {
+  content: '';
+  display: inline-block;
+  margin: 0 9px 0 3px;
+  width: 8px;
+  height: 10px;
+  border: 1px solid var(--vscode-descriptionForeground, currentColor);
+  box-sizing: content-box;
+  border-radius: 1px;
+  vertical-align: -1px;
+}
+.threads:not(:empty) {
+  color: var(--vscode-textLink-foreground);
+  padding-left: 6px;
+  font-size: .9em;
+  text-align: right;
+}
+.threads:not(:empty)::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 3px 3px 3px 0;
+  margin-right: 3px;
+}
+.added, .removed, .badge {
+  font-variant-numeric: tabular-nums;
+  font-size: .92em;
+  text-align: right;
+}
+.added:not(:empty), .removed:not(:empty) { padding-left: 9px; }
+.added, .A { color: var(--vscode-gitDecoration-addedResourceForeground, #a6e3a1); }
+.removed, .D { color: var(--vscode-gitDecoration-deletedResourceForeground, #f38ba8); }
+.folder .added, .folder .removed { opacity: .78; }
+.unknown { color: var(--vscode-descriptionForeground); margin-left: 2px; }
+.badge { text-align: center; font-weight: 600; }
+.U { color: var(--vscode-gitDecoration-untrackedResourceForeground, #a6e3a1); }
+.M { color: var(--vscode-gitDecoration-modifiedResourceForeground, #f9e2af); }
+.R { color: var(--vscode-gitDecoration-renamedResourceForeground, #89b4fa); }

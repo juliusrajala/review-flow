@@ -1,0 +1,86 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtemp, mkdir, writeFile, readFile, rm } = require('node:fs/promises');
+const { execFileSync } = require('node:child_process');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { registerComments } = require('./comments');
+const { storeFor } = require('./store');
+
+test('post, read, restore and resolve without changing the checkout', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'local-reviews-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = join(home, 'checkout');
+  const base = join(home, '.local/share/review-changes');
+  const options = { cwd: root, encoding: 'utf8', env: { ...process.env, HOME: home } };
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath, [join(__dirname, 'cli.js'), ...args], options));
+  const status = () => execFileSync('git', ['status', '--porcelain', '-uall'], options);
+  await mkdir(root);
+  execFileSync('git', ['init', '-q', '-b', 'main'], options);
+  const file = fsPath => ({ fsPath, scheme: 'file' });
+  const uri = file(join(root, 'sample.js'));
+  const source = 'one\ntwo\nthree';
+  await writeFile(uri.fsPath, source);
+  const before = status();
+  const state = { HEAD: { name: 'main' }, workingTreeChanges: [], indexChanges: [], untrackedChanges: [{ uri }] };
+  const repo = { rootUri: file(root), state };
+  const git = { repositories: [repo], getRepository: () => repo, onDidOpenRepository() {}, onDidCloseRepository() {} };
+  const doc = { uri, lineCount: 3, lineAt: i => ({ text: source.split('\n')[i] }) };
+  const commands = {};
+  const controller = { createCommentThread: (uri, range) => ({
+    uri, range, dispose() {}, hide() { this.hidden = true; }
+  }) };
+  const vscode = {
+    comments: { createCommentController: () => controller },
+    commands: { registerCommand(name, run) { commands[name] = run; } },
+    workspace: { openTextDocument: () => doc }, window: { showErrorMessage: assert.fail },
+    CommentThreadState: {}, CommentMode: {}, CommentThreadCollapsibleState: { Collapsed: 0 },
+    EventEmitter: class { fire() {} }, Uri: { file },
+    Range: class { constructor(start, col, end) { this.start = { line: start }; this.end = { line: end }; } }
+  };
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach(sub => sub?.dispose?.()));
+  const start = () => registerComments({ subscriptions }, vscode, git, path => storeFor(path, base));
+  const comments = start();
+  assert.equal(controller.commentingRangeProvider.provideCommentingRanges(doc).length, 1);
+  const thread = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));
+  await commands['reviewChanges.submit']({ thread, text: 'Why two?' });
+  assert.equal(thread.collapsibleState, vscode.CommentThreadCollapsibleState.Collapsed);
+  assert.equal(thread.hidden, undefined);
+  await commands['reviewChanges.submit']({ thread, text: 'Please explain.' });
+  assert.equal(thread.hidden, true);
+  assert.equal(comments.counts.get(uri.fsPath), 1);
+  const [summary] = cli('list');
+  const record = cli('show', summary.id.slice(0, 8));
+  assert.deepEqual(record.context, { first: 1, lines: source.split('\n') });
+  assert.equal(record.start, 2);
+  assert.equal(record.file, 'sample.js');
+  assert.equal(record.messages.length, 2);
+  const other = join(home, 'second-checkout');
+  await mkdir(other);
+  assert.deepEqual(await (await storeFor(other, base)).list(), []);
+  const restored = new Promise(resolve => {
+    controller.createCommentThread = (uri, range) => {
+      const restored = { uri, range, dispose() {} };
+      resolve(restored);
+      return restored;
+    };
+  });
+  const next = start();
+  const saved = await restored;
+  assert.equal(saved.comments[0].body, 'Why two?');
+  const disposed = Promise.withResolvers();
+  saved.dispose = disposed.resolve;
+  const external = await storeFor(root, base);
+  assert.equal(await external.resolve(record.id), true);
+  await disposed.promise;
+  assert.equal(next.counts.size, 0);
+  const local = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));
+  await commands['reviewChanges.submit']({ thread: local, text: 'Local resolution' });
+  await commands['reviewChanges.resolve'](local);
+  assert.equal(next.counts.size, 0);
+  assert.deepEqual(cli('list'), []);
+  assert.equal(status(), before);
+  assert.equal(await readFile(uri.fsPath, 'utf8'), source);
+  await assert.rejects(storeFor(root, join(root, 'reviews')), /outside/);
+});
