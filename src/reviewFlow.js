@@ -11,7 +11,7 @@
  * @property {FlowNode[]} [children] Calls in execution order.
  *
  * @typedef {{title: string, nodes: FlowNode[]}} Flow
- * @typedef {{base: string|null, flows: Flow[]}} FlowReport
+ * @typedef {{base: string|null, tip?: string, flows: Flow[]}} FlowReport
  */
 
 const { isAbsolute, win32 } = require('node:path');
@@ -75,12 +75,13 @@ function node(value, depth, count) {
 
 // MCP: validate the entire report before replacing the previous one.
 function validateReport(input) {
-  fields(input, ['base', 'flows'], ['base', 'flows'], 'flow report');
+  fields(input, ['base', 'tip', 'flows'], ['base', 'flows'], 'flow report');
   if (input.base !== null) string(input.base, 'base', 128);
   if (!Array.isArray(input.flows) || input.flows.length > limits.flows) throw Error('Invalid flow list.');
   const count = { value: 0 };
   return {
     base: input.base,
+    ...(input.tip === undefined ? {} : { tip: string(input.tip, 'tip', 64) }),
     flows: input.flows.map(flow => {
       fields(flow, ['title', 'nodes'], ['title', 'nodes'], 'flow');
       if (!Array.isArray(flow.nodes)) throw Error('Invalid flow nodes.');
@@ -92,12 +93,12 @@ function validateReport(input) {
 // UI: match agent claims to the current Git snapshot, not the other way around.
 function buildFlowTree(report, snapshot) {
   const head = snapshot?.head ?? null;
-  const baseStale = !!report && report.base !== head;
+  const baseStale = !!report && (report.base !== head || report.tip !== snapshot.target?.tip);
   const calls = new Set();
-  const prefix = snapshot.rootPath + ':';
+  const prefix = snapshot.rootPath + ':' + (snapshot.target ? head + ':' + snapshot.target.tip + ':' : '');
   function convert(node, path, occurrence) {
     const item = { ...node, id: prefix + occurrence.join('.'), root: snapshot.rootPath, path: [...path, node.symbol],
-      flowTitle: path[0], base: report.base, stale: baseStale };
+      flowTitle: path[0], base: report.base, tip: report.tip, stale: baseStale };
     calls.add(item);
     item.children = (node.children ?? []).map((child, index) => convert(child, item.path, [...occurrence, index]));
     return item;
@@ -116,7 +117,7 @@ function flowContext(node) {
     symbol: node.symbol,
     file: node.file,
     range: { start: node.line, end: node.endLine ?? node.line },
-    side: node.change === 'removed' ? 'original' : node.change === 'context' ? 'source' : 'working'
+    side: node.change === 'removed' ? 'original' : node.tip ? 'revision' : node.change === 'context' ? 'source' : 'working'
   };
 }
 

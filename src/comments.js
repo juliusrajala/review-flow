@@ -1,8 +1,8 @@
 const { randomUUID } = require('node:crypto');
 const { join, relative } = require('node:path');
-const { storeFor } = require('./store');
+const { tipUri } = require('./targets');
 
-function capture(doc, range, repo, text, flow) {
+function capture(doc, range, repo, text, flow, target) {
   const start = range.start.line;
   const end = range.end.line;
   if (end >= doc.lineCount) throw Error('The review line range is stale.');
@@ -19,13 +19,14 @@ function capture(doc, range, repo, text, flow) {
   return {
     id: randomUUID(), created: new Date().toISOString(), resolved: false,
     file: relative(repo.rootUri.fsPath, doc.uri.fsPath), start: start + 1, end: end + 1,
-    branch: head?.name, commit: head?.commit, unsaved: doc.isDirty,
+    ...(target ? { target, commit: target.tip } : { branch: head?.name, commit: head?.commit }),
+    unsaved: doc.isDirty,
     context: { first: first + 1, lines }, messages: [text],
     ...(flow ? { flow } : {})
   };
 }
 
-function registerComments(context, vscode, git, storage = storeFor) {
+function registerComments(context, vscode, git, targets) {
   const controller = vscode.comments.createCommentController('reviewFlow', 'Review Flow');
   const changed = new vscode.EventEmitter();
   const records = new Map();
@@ -33,6 +34,19 @@ function registerComments(context, vscode, git, storage = storeFor) {
   const counts = new Map();
   const watchers = new Map();
   const report = error => vscode.window.showErrorMessage('Review Flow: ' + error.message);
+
+  function location(uri) {
+    if (!['file', 'git'].includes(uri.scheme)) return;
+    const file = uri.scheme === 'file' ? uri : vscode.Uri.file(uri.fsPath);
+    const repo = git.getRepository(file);
+    if (!repo) return;
+    const root = repo.rootUri.fsPath;
+    const target = targets.current(root)?.target ?? null;
+    if (target) {
+      if (uri.scheme !== 'git' || tipUri(git, file, target).toString() !== uri.toString()) return;
+    } else if (uri.scheme !== 'file') return;
+    return { repo, root, target };
+  }
 
   function display(thread, record) {
     if (!records.has(thread)) {
@@ -68,12 +82,13 @@ function registerComments(context, vscode, git, storage = storeFor) {
   function load(repo) {
     const root = repo.rootUri.fsPath;
     if (repo.rootUri.scheme !== 'file' || stores.has(root)) return;
-    const pending = storage(root).then(async store => {
+    const pending = targets.get(root).then(async store => {
       const list = await store.list();
       if (stores.get(root) !== pending) return;
       for (const record of list) {
         if (record.resolved) continue;
-        const uri = vscode.Uri.file(join(root, record.file));
+        const file = vscode.Uri.file(join(root, record.file));
+        const uri = store.target ? tipUri(git, file, store.target) : file;
         const range = new vscode.Range(record.start - 1, 0, record.end - 1, 0);
         const thread = controller.createCommentThread(uri, range, []);
         display(thread, record);
@@ -102,9 +117,14 @@ function registerComments(context, vscode, git, storage = storeFor) {
 
   controller.commentingRangeProvider = {
     provideCommentingRanges(doc) {
-      if (doc.uri.scheme !== 'file') return;
-      const state = git.getRepository(doc.uri)?.state;
-      if (!state) return;
+      const place = location(doc.uri);
+      if (!place) return;
+      if (place.target) {
+        // Only our comparison editors carry a matching target fragment.
+        // Keep the gutter available when both sidebar views are hidden.
+        return [new vscode.Range(0, 0, doc.lineCount - 1, 0)];
+      }
+      const state = place.repo.state;
       const changed = [state.workingTreeChanges, state.indexChanges, state.untrackedChanges]
         .some(group => group.some(change => change.uri.fsPath === doc.uri.fsPath));
       if (changed) return [new vscode.Range(0, 0, doc.lineCount - 1, 0)];
@@ -113,14 +133,19 @@ function registerComments(context, vscode, git, storage = storeFor) {
 
   async function submit({ thread, text }, flow) {
     if (!text.trim()) return;
-    const repo = git.getRepository(thread.uri);
-    const store = await stores.get(repo?.rootUri.fsPath);
-    if (!store) throw Error('Open the Git checkout before commenting.');
+    const place = location(thread.uri);
+    if (!place) throw Error('Open the selected review target before commenting.');
+    const { repo, root, target } = place;
+    const pending = stores.get(root);
+    const store = await pending;
+    if (!store || store.target !== target || stores.get(root) !== pending) throw Error('The review target changed.');
     const previous = records.get(thread);
     const record = previous
       ? { ...previous, messages: [...previous.messages, text] }
-      : capture(await vscode.workspace.openTextDocument(thread.uri), thread.range, repo, text, flow);
+      : capture(await vscode.workspace.openTextDocument(thread.uri), thread.range, repo, text, flow, target);
+    if (stores.get(root) !== pending) throw Error('The review target changed.');
     await store.save(record);
+    if (stores.get(root) !== pending) return;
     display(thread, record);
     watchResolutions(repo.rootUri.fsPath, store);
     changed.fire();
@@ -131,9 +156,7 @@ function registerComments(context, vscode, git, storage = storeFor) {
 
   async function addFlow({ uri, root, flow, text }) {
     if (!text?.trim()) throw Error('Enter a comment first.');
-    if (uri.scheme !== 'file') throw Error('Flow comments require a working-tree file.');
-    const repo = git.getRepository(uri);
-    if (!repo || repo.rootUri.fsPath !== root) throw Error('The call is outside the report checkout.');
+    if (location(uri)?.root !== root) throw Error('The call is outside the report checkout.');
     const range = new vscode.Range(flow.range.start - 1, 0, flow.range.end - 1, 0);
     const thread = controller.createCommentThread(uri, range, []);
     try {
@@ -148,7 +171,7 @@ function registerComments(context, vscode, git, storage = storeFor) {
   async function resolve(thread) {
     const record = records.get(thread);
     if (!record) return;
-    const store = await stores.get(git.getRepository(thread.uri)?.rootUri.fsPath);
+    const store = await stores.get(location(thread.uri)?.root);
     if (!store) throw Error('Open the Git checkout before resolving.');
     await store.resolve(record.id);
     remove(thread);
@@ -161,6 +184,10 @@ function registerComments(context, vscode, git, storage = storeFor) {
       for (const watcher of watchers.values()) watcher.close();
       watchers.clear();
     } });
+  context.subscriptions.push(targets.onChange(repo => {
+    close(repo);
+    load(repo);
+  }));
   git.repositories.forEach(load);
   return { counts, onChange: changed.event, addFlow };
 }

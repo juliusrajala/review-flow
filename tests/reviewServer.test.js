@@ -33,7 +33,7 @@ test('host stdio binds all four tools to the checkout containing the session', a
     call(6, 'review_publish_flow', flow), call(7, 'review_publish_flow', { padding: 'Å'.repeat(8192) })
   ]);
   assert.deepEqual(replies.map(r => r.id), [1, 2, 3, 4, 5, 6, 7]);
-  assert.equal(replies[1].result.tools.length, 4);
+  assert.equal(replies[1].result.tools.length, 5);
   const data = i => JSON.parse(replies[i].result.content[0].text);
   assert.equal(data(2)[0].id, id);
   assert.equal(data(3).id, id);
@@ -64,9 +64,9 @@ test('only the selected checkout exposes live unresolved threads', async t => {
     return result.isError ? null : JSON.parse(result.content[0].text);
   }
   const { result } = await dispatch(store, { method: 'tools/list', id: 1 });
-  assert.deepEqual(result.tools.map(t => t.name), ['review_list', 'review_show', 'review_resolve', 'review_publish_flow']);
-  assert.deepEqual(result.tools.map(t => t.annotations.readOnlyHint), [true, true, false, false]);
-  assert.ok(JSON.stringify(result.tools.at(-1).inputSchema).length < 2000);
+  assert.deepEqual(result.tools.map(t => t.name), ['review_list', 'review_show', 'review_resolve', 'review_publish_flow', 'review_target']);
+  assert.deepEqual(result.tools.map(t => t.annotations.readOnlyHint), [true, true, false, false, true]);
+  assert.ok(JSON.stringify(result.tools[3].inputSchema).length < 2000);
   const flow = { base: null, flows: [{ title: 'Resolve', nodes: [{
     symbol: 'reviewServer.js:call()', file: 'reviewServer.js', line: 31, change: 'modified'
   }] }] };

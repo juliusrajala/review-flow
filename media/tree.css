@@ -7,6 +7,24 @@ body {
   user-select: none;
 }
 #message:not(:empty) { padding: 8px 12px; color: var(--vscode-descriptionForeground); }
+#targets button {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 4px 8px;
+  padding: 3px 6px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: inherit;
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border, transparent);
+  border-radius: 3px;
+  cursor: pointer;
+}
+#targets button::before { content: '⌄'; float: right; margin-left: 4px; }
+#targets button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 #tree {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content max-content max-content 2.4em;

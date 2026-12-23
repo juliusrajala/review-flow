@@ -40,7 +40,9 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   };
   const subscriptions = [];
   t.after(() => subscriptions.forEach(sub => sub?.dispose?.()));
-  const start = () => registerComments({ subscriptions }, vscode, git, path => storeFor(path, base));
+  const start = () => registerComments({ subscriptions }, vscode, git, {
+    get: path => storeFor(path, base), current: () => undefined, onChange() {}
+  });
   const comments = start();
   assert.equal(controller.commentingRangeProvider.provideCommentingRanges(doc).length, 1);
   const thread = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));

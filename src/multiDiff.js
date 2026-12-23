@@ -1,21 +1,27 @@
 const { createHash } = require('node:crypto');
 const { realpath } = require('node:fs/promises');
 const { basename, isAbsolute, relative, resolve } = require('node:path');
+const { tipUri } = require('./targets');
 const { functionName } = require('./reviewFlow');
+
+function modifiedUri(node, git) {
+  return node.target ? tipUri(git, node.change.uri, node.target) : node.change.uri;
+}
 
 function resource(node, git) {
   const { uri, originalUri } = node.change;
-  if (node.badge === 'U' || node.badge === 'A') return { modifiedUri: uri };
+  if (node.badge === 'U' || node.badge === 'A') return { modifiedUri: modifiedUri(node, git) };
   const original = git.toGitUri(originalUri ?? uri, node.head);
   if (node.badge === 'D') return { originalUri: original };
-  return { originalUri: original, modifiedUri: uri };
+  return { originalUri: original, modifiedUri: modifiedUri(node, git) };
 }
 
 function single(node, git, vscode, range) {
   const { originalUri, modifiedUri } = resource(node, git);
   const options = range ? [{ selection: range }] : [];
   if (!originalUri || !modifiedUri) return vscode.commands.executeCommand('vscode.open', modifiedUri ?? originalUri, ...options);
-  return vscode.commands.executeCommand('vscode.diff', originalUri, modifiedUri, node.name + ' (HEAD ↔ Working Tree)', ...options);
+  const title = node.target?.label ?? 'HEAD ↔ Working Tree';
+  return vscode.commands.executeCommand('vscode.diff', originalUri, modifiedUri, node.name + ' (' + title + ')', ...options);
 }
 
 // A Git refresh replaces the file map. Do not retain old snapshots.
@@ -36,7 +42,8 @@ function buildDiff(root, files, scope, git, vscode, deletion) {
   // Reuse the tab unless its file list or base revision changed.
   const key = createHash('sha256').update(JSON.stringify([scope, resources])).digest('hex');
   const label = scope === root ? basename(root) : scope.slice(root.length + 1, -1);
-  const diff = { title: 'Review: ' + label, resources,
+  const target = files.values().next().value?.target;
+  const diff = { title: 'Review: ' + label + (target ? ' · ' + target.label : ''), resources,
     multiDiffSourceUri: vscode.Uri.parse('review-flow:/' + key) };
   if (full) snapshots.set(files, diff);
   return diff;
@@ -54,7 +61,7 @@ async function openDiff(root, files, scope, node, git, vscode, range) {
   const deletion = node?.badge === 'D' ? node : undefined;
   const diff = buildDiff(root, files, scope, git, vscode, deletion);
   if (!diff.resources.length) return;
-  const reveal = node && !deletion ? { modifiedUri: node.change.uri } : undefined;
+  const reveal = node && !deletion ? { modifiedUri: modifiedUri(node, git) } : undefined;
   if (range && reveal) reveal.range = editorRange(range);
   let result;
   try {
@@ -130,7 +137,7 @@ async function verifyFlowSymbol(node, uri, vscode) {
 
 async function resolveFlowTarget(node, snapshot, git, vscode) {
   const head = snapshot.head ?? null;
-  if (node.stale || (node.base !== undefined && node.base !== head)) throw Error('The flow report is stale. Publish it again.');
+  if (node.stale || node.tip !== snapshot.target?.tip || (node.base !== undefined && node.base !== head)) throw Error('The flow report is stale. Publish it again.');
   const path = resolve(snapshot.rootPath, node.file);
   const rel = relative(snapshot.rootPath, path);
   if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw Error('Flow target is outside the checkout.');
@@ -141,6 +148,9 @@ async function resolveFlowTarget(node, snapshot, git, vscode) {
     if (!change || ['A', 'U'].includes(change.badge)) throw Error('The removed flow target has no original revision.');
     if (!head) throw Error('No reviewed HEAD is available for removed lines.');
     uri = git.toGitUri(change.change.originalUri ?? change.change.uri, head);
+  } else if (snapshot.target) {
+    if (node.change !== 'context' && (!change || change.badge === 'D')) throw Error('No matching change in this comparison.');
+    uri = tipUri(git, vscode.Uri.file(path), snapshot.target);
   } else {
     // Check the physical target, but use the same URI as Git and the editor.
     const root = await realpath(snapshot.rootPath);

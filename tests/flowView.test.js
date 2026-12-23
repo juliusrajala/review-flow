@@ -45,7 +45,8 @@ function fixture(t) {
     }
   };
   const subscriptions = [];
-  const view = registerFlowView({ subscriptions }, vscode, {}, snapshots, null, () => Promise.resolve(store));
+  entries.get('/repo').store = store;
+  const view = registerFlowView({ subscriptions }, vscode, {}, snapshots, null);
   t.after(() => subscriptions.forEach(value => value.dispose?.()));
   return { view, vscode, tree, entries, store, commands, listeners,
     visibility(event) { visibility(event); }, scans: () => scans };

@@ -1,5 +1,5 @@
 const { basename, join } = require('node:path');
-const { storeFor } = require('./store');
+const { labelFor } = require('./targets');
 const { buildFlowTree, flowContext, functionName } = require('./reviewFlow');
 const { openFlowNode, resolveFlowTarget } = require('./multiDiff');
 
@@ -15,7 +15,7 @@ function treeItem(row, vscode) {
     if (row.stale) {
       item.iconPath = new vscode.ThemeIcon('warning');
       item.description = 'Stale';
-      item.tooltip = 'HEAD changed. Ask the agent to publish this flow again.';
+      item.tooltip = 'The review changed. Ask the agent to publish this flow again.';
     }
     if (row.kind === 'repository') item.iconPath = vscode.ThemeIcon.Folder;
     return item;
@@ -36,7 +36,7 @@ function treeItem(row, vscode) {
   return item;
 }
 
-function registerFlowView(context, vscode, git, snapshots, comments, storage = storeFor) {
+function registerFlowView(context, vscode, git, snapshots, comments) {
   const changed = new vscode.EventEmitter();
   const states = new Map();
   let unsubscribe;
@@ -57,8 +57,11 @@ function registerFlowView(context, vscode, git, snapshots, comments, storage = s
   }
 
   function subscribe(entries) {
+    const single = entries.size === 1 ? entries.values().next().value : undefined;
+    const description = single?.target ? labelFor(single.target) : undefined;
+    if (tree.description !== description) tree.description = description;
     for (const [root, state] of states) {
-      if (entries.has(root)) continue;
+      if (entries.has(root) && entries.get(root) === state.snapshot) continue;
       state.watcher?.close();
       states.delete(root);
       changed.fire();
@@ -69,7 +72,13 @@ function registerFlowView(context, vscode, git, snapshots, comments, storage = s
         update(existing, snapshot);
         continue;
       }
-      const state = { flows: [] };
+      if (snapshot.error === undefined) continue;
+      if (!snapshot.store) {
+        states.set(root, { snapshot, error: true, flows: [] });
+        changed.fire();
+        continue;
+      }
+      const state = { flows: [], snapshot };
       states.set(root, state);
       const report = error => {
         if (states.get(root) !== state) return;
@@ -77,25 +86,22 @@ function registerFlowView(context, vscode, git, snapshots, comments, storage = s
         update(state, snapshot);
         reportError(error);
       };
-      storage(root).then(store => {
+      // The watcher reads the initial value after it starts listening.
+      state.watcher = snapshot.store.onFlowChange(value => {
         if (states.get(root) !== state) return;
-        // The watcher reads the initial value after it starts listening.
-        state.watcher = store.onFlowChange(value => {
-          if (states.get(root) !== state) return;
-          state.report = value;
-          update(state, snapshot);
-        }, report);
-      }).catch(report);
+        state.report = value;
+        update(state, snapshot);
+      }, report);
     }
   }
 
   function roots() {
-    if (!states.size) return [{ id: 'empty', title: 'No Git checkout is open.' }];
+    if (!states.size) return snapshots.entries.size ? [] : [{ id: 'empty', title: 'No Git checkout is open.' }];
     const rows = [];
     for (const [root, state] of states) {
       if (state.error) rows.push({ id: 'error:' + root, title: `Cannot load Git changes for ${basename(root)}.` });
       else if (states.size === 1) rows.push(...state.flows);
-      else if (state.flows.length) rows.push({ id: 'repo:' + root, kind: 'repository', title: basename(root), children: state.flows });
+      else if (state.flows.length) rows.push({ id: 'repo:' + root, kind: 'repository', title: basename(root) + ' · ' + labelFor(state.snapshot.target), children: state.flows });
     }
     if (rows.length) return rows;
     if ([...states.values()].some(state => state.rendered === undefined)) return [];
@@ -123,7 +129,7 @@ function registerFlowView(context, vscode, git, snapshots, comments, storage = s
     if (!text?.trim()) return;
     const target = await resolveFlowTarget(row, current(row), git, vscode);
     current(row);
-    if (target.original) throw Error('Only working-tree calls support comments.');
+    if (target.original) throw Error('Comment on the modified side of the comparison.');
     await comments.addFlow({ uri: target.uri, root: row.root, flow: flowContext(row), text });
   }
 

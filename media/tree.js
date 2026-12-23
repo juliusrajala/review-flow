@@ -8,6 +8,7 @@ const statuses = { A: 'Added', M: 'Modified', U: 'Untracked', R: 'Renamed', D: '
 let selected = state.selected;
 let rows = [];
 let roots = [];
+let targets = [];
 
 function save() {
   host.setState({ selected, toggled: [...toggled] });
@@ -91,7 +92,8 @@ function activate(row, secondary = false) {
   if (!row.node.children || secondary) {
     let root = row;
     while (root.parent) root = root.parent;
-    return host.postMessage({ type: 'open', root: root.node.id, id: row.node.id,
+    const target = targets.find(item => item.root === root.node.id);
+    return host.postMessage({ type: 'open', root: root.node.id, id: row.node.id, base: target?.base, tip: target?.tip,
       singleFile: secondary && !row.node.children });
   }
   if (!toggled.delete(row.node.id)) toggled.add(row.node.id);
@@ -150,6 +152,18 @@ window.addEventListener('message', ({ data }) => {
   if (typeof data?.activeFile === 'string') return followFile(data.activeFile);
   if (!Array.isArray(data?.roots)) return;
   roots = data.roots;
+  if (data.targets && JSON.stringify(targets) !== JSON.stringify(data.targets)) {
+    targets = data.targets;
+    const buttons = targets.map(({ root, name, label, base, tip }) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = (targets.length > 1 ? (name ?? root) + ': ' : '') + label;
+      button.title = ['Select Review Target', root, base, tip].filter(Boolean).join('\n');
+      button.onclick = () => host.postMessage({ type: 'target', root });
+      return button;
+    });
+    document.querySelector('#targets').replaceChildren(...buttons);
+  }
   tree.classList.toggle('show-folder-indicators', data.showFolderIndicators === true);
   message.textContent = data.error ? 'Could not load all changes.' : roots.length ? '' : 'No changes.';
   draw();

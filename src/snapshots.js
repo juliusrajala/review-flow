@@ -12,7 +12,7 @@ function collect(node, files) {
 }
 
 // Both views subscribe to these raw Git snapshots. Webview icons stay local.
-function createSnapshots(git, load = review) {
+function createSnapshots(git, load = review, targets) {
   const entries = new Map();
   const listeners = new Set();
   let disposed = false;
@@ -26,11 +26,11 @@ function createSnapshots(git, load = review) {
     const path = repo.rootUri.fsPath;
     if (entries.has(path)) return;
     const controller = new AbortController();
-    let timer, running = false, pending = false;
+    let timer, listener, running = false, pending = false;
     const entry = { rootPath: path, root: undefined, files: undefined, error: undefined, head: null, dispose() {
       controller.abort();
       clearTimeout(timer);
-      listener.dispose();
+      listener?.dispose();
     } };
     entries.set(path, entry);
     function schedule() {
@@ -40,9 +40,9 @@ function createSnapshots(git, load = review) {
     async function refresh() {
       if (running) { pending = true; return; }
       running = true;
-      const head = repo.state.HEAD?.commit ?? null;
       try {
-        const root = await load(repo, controller.signal);
+        const head = entry.target?.base ?? repo.state.HEAD?.commit ?? null;
+        const root = await load(repo, controller.signal, entry.target);
         if (controller.signal.aborted) return;
         const files = new Map();
         collect(root, files);
@@ -63,8 +63,20 @@ function createSnapshots(git, load = review) {
       notify();
       if (pending) { pending = false; schedule(); }
     }
-    const listener = repo.state.onDidChange(schedule);
-    refresh();
+    function start(store) {
+      if (controller.signal.aborted) return;
+      entry.store = store;
+      entry.target = store?.target;
+      if (!entry.target) listener = repo.state.onDidChange(schedule);
+      refresh();
+    }
+    if (!targets) start();
+    else targets.get(path).then(start).catch(error => {
+      if (controller.signal.aborted) return;
+      entry.error = true;
+      console.error('Review Flow:', error);
+      notify();
+    });
   }
 
   function close(repo) {
@@ -93,10 +105,18 @@ function createSnapshots(git, load = review) {
     };
   }
 
+  const selection = targets?.onChange(repo => {
+    const path = repo.rootUri.fsPath;
+    entries.get(path)?.dispose();
+    entries.delete(path);
+    watch(repo);
+    notify();
+  });
   const openings = git.onDidOpenRepository(repo => { if (listeners.size) watch(repo); });
   const closings = git.onDidCloseRepository(close);
   return { entries, subscribe, dispose() {
     disposed = true;
+    selection?.dispose();
     openings.dispose();
     closings.dispose();
     listeners.clear();

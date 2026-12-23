@@ -3,7 +3,7 @@
   "displayName": "Review Flow",
   "description": "Review local Git changes and reported call flows with continuous diffs and private inline comments.",
   "publisher": "local",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "UNLICENSED",
   "categories": ["SCM Providers"],
@@ -53,12 +53,16 @@
       }
     ],
     "commands": [
+      { "command": "reviewFlow.selectTarget", "title": "Review Flow: Select Review Target", "icon": "$(git-compare)" },
       { "command": "reviewFlow.submit", "title": "Post Local Comment" },
       { "command": "reviewFlow.resolve", "title": "Resolve Local Thread", "icon": "$(check)" },
       { "command": "reviewFlow.open", "title": "Open Review Flow Call", "icon": "$(go-to-file)" },
       { "command": "reviewFlow.comment", "title": "Comment on Review Flow Call", "icon": "$(comment)" }
     ],
     "menus": {
+      "view/title": [
+        { "command": "reviewFlow.selectTarget", "when": "view == local.reviewFlow", "group": "navigation" }
+      ],
       "comments/commentThread/context": [
         { "command": "reviewFlow.submit", "when": "commentController == reviewFlow", "group": "inline@1" }
       ],
@@ -94,6 +98,6 @@
   },
   "scripts": {
     "test": "node --test",
-    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links --out releases/"
+    "package": "mkdir -p dist && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links --out dist/"
   }
 }

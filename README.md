@@ -1,23 +1,39 @@
 # Review Flow
 
-Review a local Git checkout in VS Code. Browse changes by file, follow a call path across files, and leave comments without adding anything to the code. No pull request or hosted review service is required.
+Review a working tree, branch, or pair of commits in VS Code without switching branches. Browse changes by file, follow a call path across files, and leave comments without adding anything to the code. No pull request or hosted review service is required.
 
-![Review Changes and Review Flow beside a continuous diff, with save() selected](docs/review.png)
+![Review Changes and Review Flow beside a continuous diff, with a feature branch selected](docs/review.png)
 
 ## Install the extension
 
 Use desktop VS Code 1.151 or later with Git and the built-in Git extension enabled. The extension runs in VS Code. You do not need npm, a separate Node.js installation, or an AI client to review files and leave comments.
 
-1. Download [review-flow-0.1.0.vsix](releases/review-flow-0.1.0.vsix), or use the copy under `releases/` in your clone.
+1. Download [review-flow-0.2.0.vsix](releases/review-flow-0.2.0.vsix), or choose a version from the [release archive](releases/README.md).
 2. Open the Command Palette in VS Code (`⇧⌘P` on macOS, `Ctrl+Shift+P` on Linux).
 3. Run **Extensions: Install from VSIX…** and select the file.
-4. Open a trusted Git checkout with local changes. In **Source Control**, expand **Review Changes**.
+4. Open a trusted Git checkout. In **Source Control**, expand **Review Changes**.
 
 On a managed device, check whether your organization permits local VSIX files. The package contains no native binaries. Installation has been tested on Linux, not on macOS.
 
+## Choose a review target
+
+Select the button above the file tree, the compare icon in **Review Flow**, or **Review Flow: Select Review Target** in the Command Palette.
+
+| Target | Comparison |
+| --- | --- |
+| Working Tree (default) | Staged and unstaged changes together against `HEAD`, plus untracked files reported by VS Code. |
+| Compare Branches | Changes on the second branch since its common ancestor with the first (`git diff main...feature`). |
+| Compare Commits | The exact first revision against the second (`git diff A B`), even when their histories diverge. |
+
+Select the base first, then the revision to review. Choose HEAD, a local or remote-tracking branch, or **Enter commit ID…** for a local commit. The picker lists up to 1,000 recent refs. Fetch remote changes separately if needed. The picker works with local Git history. It does not switch branches or stash your edits.
+
+**Example:** Choose **Compare Branches → main → feature** to review committed changes on `feature` while keeping your current edits. Both sides open read-only. The target stays pinned to its commits until you select again. Return to **Working Tree** to review local edits.
+
+Each checkout remembers its target across windows and restarts. The CLI and MCP server follow the same selection. Each ordered pair of commits has its own comments and report. Selecting the same pair restores them. A branch that advances produces a new review when reselected. To reopen the previous review, compare its exact base and tip IDs. Hover over the selector to see both IDs.
+
 ## Review files
 
-**Review Changes** compares staged and unstaged changes together against `HEAD`. It also includes untracked files reported by VS Code. Collapsed folders show totals. Expand a folder to see the counts on its children instead. The speech bubble counts open threads, not replies.
+Collapsed folders show totals. Expand a folder to see the counts on its children instead. The speech bubble counts open threads, not replies.
 
 | Action | Mouse | Keyboard |
 | --- | --- | --- |
@@ -31,22 +47,22 @@ The tree follows the active editor. Selecting a deletion puts it first in the di
 
 ## Leave local comments
 
-Use the gutter **+** on the working side of a changed file. Press Enter to post or Shift+Enter for a new line. A posted thread collapses but stays open. Use the check mark to resolve it.
+Use the gutter **+** on the modified side of a changed file, including the read-only tip of a comparison. Press Enter to post or Shift+Enter for a new line. A posted thread collapses but stays open. Use the check mark to resolve it.
 
 | VS Code setting | Default | Effect |
 | --- | --- | --- |
 | `reviewFlow.showFolderIndicators` | `false` | Also show totals on expanded folders and repositories. |
 | `reviewFlow.submitOnEnter` | `true` | Turn off to use VS Code’s normal comment submission shortcut. |
 
-**Privacy:** Comments, code excerpts and flow reports are plain text under `~/.local/share/review-changes/`, keyed by the checkout’s real path. Excerpts can include unsaved edits. Branches in one checkout share reviews. Resolved threads stay on disk. A comment saves its original line numbers, not a moving code reference.
+**Privacy:** Comments, code excerpts and flow reports are plain text under `~/.local/share/review-changes/`, keyed by the checkout’s real path. Excerpts can include unsaved edits. Working Tree reviews keep the original 0.1 storage and remain shared across branch switches. Comparison reviews are separate. Resolved threads stay on disk. A comment saves its original line numbers, not a moving code reference.
 
 ## Follow a call path
 
-**Review Flow** shows call trees published by an agent. It does not generate them or trace program execution. Expand a flow and click a call or press Enter. Changed calls open in the same continuous diff. Removed calls open at the reviewed commit. Context calls open in the source file.
+**Review Flow** shows call trees published by an agent. It does not generate them or trace program execution. Expand a flow and click a call or press Enter. Changed calls open in the same continuous diff. Removed calls open at the base commit. Context calls open in the working file or at the selected tip.
 
 - `+` means added, `~` modified, and `−` removed. Unmarked calls provide context.
-- Hover for the purpose, path, and lines. Use the comment icon to include the flow title and call path in a working-tree comment.
-- If `HEAD` changes, ask the agent to publish a new report. When available, VS Code document symbols also help check the reported function and range.
+- Hover for the purpose, path, and lines. Use the comment icon to include the flow title and call path in a comment on the modified side.
+- In Working Tree mode, if `HEAD` changes, ask the agent to publish a new report. When available, VS Code document symbols also help check the reported function and range.
 
 ## Connect an agent (optional)
 
@@ -75,12 +91,15 @@ Restart the server after changing checkouts. Only connect a client approved to r
 
 | Tool | Purpose |
 | --- | --- |
+| `review_target` | Read the active mode and the exact base and tip IDs for a comparison. |
 | `review_list` | List open threads without code excerpts. Call again for new comments. |
 | `review_show` | Read a thread and its saved excerpt by full ID. |
 | `review_resolve` | Resolve one thread by full ID. |
-| `review_publish_flow` | Replace all call trees for this checkout. See the [report format and example](docs/review-flow.md). |
+| `review_publish_flow` | Replace the call trees for the selected target. See the [report format and example](docs/review-flow.md). |
 
-Try asking: “Publish a Review Flow for my current Git changes. Show the main call paths in execution order.”
+Try asking: “Check `review_target` and publish a Review Flow for the selected changes. For a comparison, read both commits from Git instead of reading my working tree.”
+
+When upgrading, update the MCP server files as well as the VSIX. Restart your MCP client to discover `review_target`. An older server only sees Working Tree reviews.
 
 For read-only access from a terminal, run `node /path/to/review-flow/cli.js list` in the reviewed checkout. Use `show ID_PREFIX` instead of `list` to inspect one thread. Check the current file before acting on an excerpt.
 
@@ -103,9 +122,9 @@ node --test
 npm run package
 ```
 
-Tests use disposable data. Packaging downloads a pinned version of `@vscode/vsce` with npm and writes the VSIX to `releases/`. Install the VSIX on the target machine without running the build there.
+Tests use disposable data. Packaging downloads a pinned version of `@vscode/vsce` with npm and writes the VSIX to `dist/`. Development builds do not replace archived versions. See [how to add a release](releases/README.md#add-a-release).
 
 - `src/` contains the extension, Git snapshots, navigation, and shared storage. `media/` contains the file tree UI.
 - `reviewServer.js` and `cli.js` are the standalone entry points. `tests/` contains the Node test suite.
-- Both views share one Git comparison per checkout per refresh. Git events wait 300 ms to merge bursts. Comparisons stop when both views are hidden. There is no polling.
-- Each refresh checks up to 64 new files per checkout, at most 256 KiB each and 2 MiB total. Before the first commit, the extension counts new files only.
+- Both views share one Git comparison per checkout per refresh. Pinned comparisons ignore working-tree status events. Git events wait 300 ms to merge bursts. Comparisons stop when both views are hidden. There is no polling.
+- Each refresh checks up to 64 new files per checkout, at most 256 KiB each and 2 MiB total. These limits apply to Working Tree only. Before the first commit, the extension counts new files only.

@@ -1,6 +1,7 @@
 const { randomBytes } = require('node:crypto');
 const { loadIcons } = require('./icons');
 const { openReview } = require('./multiDiff');
+const { registerTargets, labelFor, targetFragment } = require('./targets');
 const { createSnapshots } = require('./snapshots');
 const { registerFlowView } = require('./flowView');
 
@@ -18,8 +19,9 @@ function serialize(node, id, icons, root = true) {
 function activate(context) {
   const vscode = require('vscode');
   const git = vscode.extensions.getExtension('vscode.git').exports.getAPI(1);
-  const comments = require('./comments').registerComments(context, vscode, git);
-  const snapshots = createSnapshots(git);
+  const targets = registerTargets(context, vscode, git);
+  const snapshots = createSnapshots(git, undefined, targets);
+  const comments = require('./comments').registerComments(context, vscode, git, targets);
   context.subscriptions.push(snapshots);
   registerFlowView(context, vscode, git, snapshots, comments);
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
@@ -40,6 +42,7 @@ function activate(context) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${web.cspSource}; img-src ${web.cspSource}; script-src 'nonce-${nonce}'">
 <link rel="stylesheet" href="${asset('tree.css')}">
 </head><body>
+<div id="targets"></div>
 <div id="message" role="status"></div>
 <div id="tree" role="tree" aria-label="Review Changes"></div>
 <script nonce="${nonce}" src="${asset('tree.js')}"></script>
@@ -66,8 +69,10 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
     if (!ready || !view.visible) return;
     const uri = editor?.document.uri;
     if (!uri || !['file', 'git'].includes(uri.scheme)) return;
-    for (const { files } of entries.values()) {
+    for (const { files, target } of entries.values()) {
       if (!files) continue;
+      if (target && uri.scheme !== 'git') continue;
+      if (uri.fragment?.startsWith('review-') && uri.fragment !== targetFragment(target)) continue;
       let id = uri.fsPath;
       if (!files.has(id) && uri.scheme === 'git') {
         // The original side of a rename uses the old path.
@@ -91,16 +96,20 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
     const error = all.some(e => e.error);
     if (comments) for (const root of roots) countThreads(root, comments.counts);
     const showFolderIndicators = vscode.workspace.getConfiguration('reviewFlow').get('showFolderIndicators', false);
-    view.webview.postMessage({ roots, error, showFolderIndicators });
+    const targets = [...entries].map(([root, entry]) => ({
+      root, name: entry.rootName, label: labelFor(entry.target), base: entry.target?.base, tip: entry.target?.tip
+    }));
+    view.webview.postMessage({ roots, targets, error, showFolderIndicators });
     follow(vscode.window.activeTextEditor);
   }
 
   function update(shared) {
     for (const path of entries.keys()) if (!shared.has(path)) entries.delete(path);
-    for (const [path, { root, files, error }] of shared) {
+    for (const [path, { root, files, error, target }] of shared) {
       if (files && entries.get(path)?.files === files) continue;
+      if (entries.get(path)?.target !== target) lastActive = undefined;
       const tree = root?.children.size ? serialize(root, path, icons) : undefined;
-      entries.set(path, { error, files, tree });
+      entries.set(path, { error, files, tree, target, rootName: root?.name });
     }
     render();
   }
@@ -120,7 +129,11 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
       lastActive = undefined;
       if (unsubscribe) render();
       else visibility();
+    } else if (message?.type === 'target' && view.visible && entries.has(message.root)) {
+      return vscode.commands.executeCommand('reviewFlow.selectTarget', message.root);
     } else if (message?.type === 'open' && view.visible) {
+      const target = entries.get(message.root)?.target;
+      if (message.tip !== target?.tip || message.base !== target?.base) return;
       return openReview(entries, message, git, vscode).catch(error =>
         vscode.window.showErrorMessage('Review Flow: ' + error.message));
     }

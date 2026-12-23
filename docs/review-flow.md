@@ -1,8 +1,13 @@
 # Review Flow
 
-## Publish one report per checkout
+## Publish one report per review target
 
-Use `review_publish_flow` to replace the entire report. Describe the implemented call order, not a plan. Example input (illustrative line numbers and commit):
+Call `review_target` first. The server follows the active selection in VS Code without a restart.
+
+- **Working Tree:** use the full `git rev-parse HEAD` value for `base`, or `null` before the first commit. Omit `tip`. Inspect the current files.
+- **Branch or commit comparison:** copy both `base` and `tip` from the tool result into the report. The base is already the merge base for branch reviews. Run `git diff <base> <tip>` with these IDs. Read current lines from `git show <tip>:<path>`, not from the working tree. Read removed lines from the base. For a rename, report the new path. The extension resolves the old path from Git.
+
+Use `review_publish_flow` to replace the selected report. Describe the implemented call order, not a plan. Example input (illustrative line numbers and commit):
 
 ```json
 {
@@ -20,7 +25,7 @@ Use `review_publish_flow` to replace the entire report. Describe the implemented
 }
 ```
 
-Use the full `git rev-parse HEAD` value for `base`, or `null` before the first commit. Use working-tree lines for current functions and lines from `base` for removed functions. Use checkout-relative paths. Include the same path in `symbol`. Start line numbers at 1. The optional `endLine` is inclusive. Use `added`, `modified`, `removed`, or `context` for `change`.
+For a comparison, add `"tip": "<full reviewed commit ID>"` alongside `base`. The server rejects a mismatched comparison without replacing the previous report. Use checkout-relative paths. Include the same path in `symbol`. Start line numbers at 1. The optional `endLine` is inclusive. Use `added`, `modified`, `removed`, or `context` for `change`.
 
 The function name must be a single identifier followed by `()`. Do not include a class prefix or arguments. Use `description` for the purpose shown on hover. Each child has the same fields as its parent. Keep repeated calls in execution order. The request limit is 16 KiB. The host checks all levels and limits each report to 32 flows, 256 calls, and 16 levels. On success, the tool returns the base and flow titles. Invalid reports do not replace the previous `flow.snapshot` in the checkout's private store.
 
@@ -35,7 +40,7 @@ extension.activate()
     + comment action → flowContext() → existing thread store
 ```
 
-The native tree shows function names first. Hover for the purpose and full location. Both views share Git snapshots and the repository diff. Only a new report or a change to HEAD or Git error status requires a new call tree. Opening a call checks the current file or the original Git revision. A stale report stays visible but disables navigation and comments.
+The native tree shows function names first. Hover for the purpose and full location. Both views share Git snapshots and the repository diff. Only a new report or a change to HEAD or Git error status requires a new call tree. Opening a call checks the working file or the relevant pinned Git revision. A stale report stays visible but disables navigation and comments.
 
 Flow comments use the local thread store. Both `review_list` and `review_show` include the flow title and call path. The extension never inserts comments into code.
 

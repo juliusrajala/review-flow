@@ -19,6 +19,7 @@ const nodeSchema = {
 const flowSchema = {
   type: 'object', properties: {
     base: { anyOf: [{ type: 'string', maxLength: 128 }, { type: 'null' }] },
+    tip: { type: 'string', description: 'For a comparison, copy the full tip from review_target. Omit for Working Tree.' },
     flows: { type: 'array', maxItems: 32, items: {
       type: 'object', properties: {
         title: { type: 'string', minLength: 1, maxLength: 200 },
@@ -45,8 +46,13 @@ const tools = [
   },
   {
     name: 'review_publish_flow',
-    description: 'Replace the Review Flow report for this checkout. Use the full HEAD commit as base (null before the first commit), path/file.js:function() symbols, checkout-relative files, and 1-based inclusive lines. Children are calls in execution order. Publish all flows together (16 KiB, 256 calls, 16 levels).',
+    description: 'Replace the report for the active review. Check review_target first. For comparisons use its base and tip. For Working Tree use HEAD as base (null before the first commit). Use path/file.js:function() symbols, checkout-relative files, and 1-based inclusive lines. Children are calls in execution order. Publish all flows together (16 KiB, 256 calls, 16 levels).',
     inputSchema: flowSchema
+  },
+  {
+    name: 'review_target',
+    description: 'Read the selected review. For a comparison inspect git diff <base> <tip> and git show <tip>:<file>, not local edits.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   }
 ].map(tool => ({ ...tool, annotations: {
   readOnlyHint: !['review_resolve', 'review_publish_flow'].includes(tool.name), idempotentHint: true, openWorldHint: false
@@ -58,6 +64,9 @@ function content(value, isError = false) {
 
 async function call(store, { name, arguments: args = {} }) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return content('Invalid arguments.', true);
+  if (name === 'review_target' && !Object.keys(args).length) {
+    return content(store.target ?? { kind: 'working', label: 'Working Tree' });
+  }
   if (name === 'review_publish_flow') {
     try {
       const { base, flows } = await store.saveFlow(args);
@@ -96,7 +105,7 @@ async function dispatch(store, { method, params, id }) {
       case 'ping': reply.result = {}; break;
       case 'tools/list': reply.result = { tools: store ? tools : [] }; break;
       case 'tools/call':
-        reply.result = store ? await call(store, params ?? {}) : content('Start the server in a Git checkout.', true);
+        reply.result = store ? await call(await store.active(), params ?? {}) : content('Start the server in a Git checkout.', true);
         break;
       default: reply.error = { code: -32601, message: 'Method not found' };
     }

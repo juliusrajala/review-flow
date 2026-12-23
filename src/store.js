@@ -22,6 +22,31 @@ async function storagePath(path) {
   }
 }
 
+const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+function validateTarget(target) {
+  if (target === null) return;
+  if (!target || !['branch', 'commits'].includes(target.kind) ||
+      ![target.base, target.tip].every(id => typeof id === 'string' && commitId.test(id)) ||
+      typeof target.label !== 'string' || /[\x00-\x1f]/.test(target.label) || target.label.length > 1024) {
+    throw Error('Invalid review target. Select a comparison again.');
+  }
+}
+
+// Replace snapshots atomically. Readers never see a partially written report.
+async function replace(dir, name, value) {
+  const temp = join(dir, name + '.' + randomUUID() + '.tmp');
+  const handle = await open(temp, 'wx', 0o600);
+  try {
+    await handle.writeFile(JSON.stringify(value));
+    await handle.sync();
+    await rename(temp, join(dir, name));
+  } finally {
+    await handle.close();
+    await rm(temp, { force: true });
+  }
+}
+
 async function storeFor(checkout, base = join(homedir(), '.local/share/review-changes')) {
   const root = await realpath(checkout);
   const key = createHash('sha256').update(root).digest('hex');
@@ -30,6 +55,42 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
   if (inside(root, dir) || root === dir) throw Error('Review storage must be outside the checkout.');
   if (await storagePath(dir) !== dir) throw Error('Unsafe review directory.');
 
+  const working = recordsAt(root, dir, null);
+  async function active() {
+    let target;
+    try {
+      target = JSON.parse(await readFile(join(dir, 'target.snapshot'), 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return working;
+      throw error;
+    }
+    validateTarget(target);
+    if (!target) return working;
+    const scoped = join(dir, target.base + '-' + target.tip);
+    if (await storagePath(scoped) !== scoped) throw Error('Unsafe comparison directory.');
+    return recordsAt(root, scoped, target);
+  }
+
+  async function select(target) {
+    validateTarget(target);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (await realpath(dir) !== dir) throw Error('Unsafe review directory.');
+    await replace(dir, 'target.snapshot', target);
+  }
+
+  async function watchTarget(refresh, report) {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const watcher = watch(dir, { persistent: false }, (_, name) => {
+      if (!name || name === 'target.snapshot') refresh();
+    });
+    watcher.on('error', report);
+    return watcher;
+  }
+
+  return { ...working, active, select, watchTarget };
+}
+
+function recordsAt(root, dir, selection) {
   function validate(record) {
     if (typeof record.id !== 'string' || !threadId.test(record.id) || !record.file || isAbsolute(record.file) ||
         !inside(root, join(root, record.file))) throw Error('Invalid review record.');
@@ -67,7 +128,7 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
   // not replace one another with stale snapshots from separate processes.
   async function update(id, change) {
     const target = await realpath(dir);
-    if (target === root || inside(root, target)) throw Error('Unsafe review directory.');
+    if (target !== dir) throw Error('Unsafe review directory.');
     const temp = join(target, id + '.tmp');
     const handle = await open(temp, 'wx', 0o600);
     let published = false;
@@ -119,22 +180,14 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
 
   async function saveFlow(input) {
     const report = validateReport(input);
+    if (report.tip !== selection?.tip || (selection && report.base !== selection.base)) {
+      throw Error('Review target changed. Check review_target before publishing.');
+    }
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const target = await realpath(dir);
-    if (target === root || inside(root, target)) throw Error('Unsafe review directory.');
-    const temp = join(target, 'flow.snapshot.' + randomUUID() + '.tmp');
-    const handle = await open(temp, 'wx', 0o600);
-    let published = false;
-    try {
-      await handle.writeFile(JSON.stringify(report));
-      await handle.sync();
-      await rename(temp, join(target, 'flow.snapshot'));
-      published = true;
-      return report;
-    } finally {
-      await handle.close();
-      if (!published) await rm(temp, { force: true });
-    }
+    if (target !== dir) throw Error('Unsafe review directory.');
+    await replace(target, 'flow.snapshot', report);
+    return report;
   }
 
   async function loadFlow() {
@@ -172,7 +225,7 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
     return { ready, close() { closed = true; watcher?.close(); watcher = undefined; } };
   }
 
-  return { list, get, save, resolve, onResolved, saveFlow, loadFlow, onFlowChange };
+  return { target: selection, list, get, save, resolve, onResolved, saveFlow, loadFlow, onFlowChange };
 }
 
 module.exports = { storeFor };

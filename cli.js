@@ -7,7 +7,7 @@ async function main([command, id]) {
     throw Error('Usage: node cli.js list | show <id>');
   }
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).replace(/\n$/, '');
-  const store = await storeFor(root);
+  const store = await (await storeFor(root)).active();
   const records = (await store.list()).filter(record => !record.resolved);
   if (command === 'list') {
     console.log(JSON.stringify(records.map(({ context, ...summary }) => summary), null, 2));

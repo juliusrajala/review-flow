@@ -50,21 +50,25 @@ function insert(root, path, leaf) {
   }
 }
 
-async function review(repo, signal) {
+async function review(repo, signal, target) {
   const base = repo.rootUri.fsPath;
   const root = folder(basename(base));
-  const head = repo.state.HEAD?.commit;
-  const tracked = head ? await repo.diffBetweenWithStats2(head) : [];
+  const head = target?.base ?? repo.state.HEAD?.commit;
+  // The two-argument diffBetweenWithStats uses three dots. Use a range
+  // with an explicit left commit for both direct and merge-base comparisons.
+  const range = target ? head + '..' + target.tip : head;
+  const tracked = range ? await repo.diffBetweenWithStats2(range) : [];
   signal.throwIfAborted();
   const seen = new Set();
   for (const change of tracked) {
     const path = change.uri.fsPath;
     seen.add(path);
     insert(root, relative(base, path), {
-      change, head, badge: status[change.status] ?? 'M',
+      change, head, target, badge: status[change.status] ?? 'M',
       added: change.insertions, removed: change.deletions
     });
   }
+  if (target) return root;
   const budget = { files: 64, bytes: 2 * 1024 * 1024 };
   const state = repo.state;
   const pending = [...state.untrackedChanges, ...state.workingTreeChanges];
