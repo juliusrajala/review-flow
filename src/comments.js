@@ -26,13 +26,13 @@ function capture(doc, range, repo, text, flow) {
 }
 
 function registerComments(context, vscode, git, storage = storeFor) {
-  const controller = vscode.comments.createCommentController('reviewChanges', 'Review Changes');
+  const controller = vscode.comments.createCommentController('reviewFlow', 'Review Flow');
   const changed = new vscode.EventEmitter();
   const records = new Map();
   const stores = new Map();
   const counts = new Map();
   const watchers = new Map();
-  const report = error => vscode.window.showErrorMessage('Review Changes: ' + error.message);
+  const report = error => vscode.window.showErrorMessage('Review Flow: ' + error.message);
 
   function display(thread, record) {
     if (!records.has(thread)) {
@@ -154,7 +154,7 @@ function registerComments(context, vscode, git, storage = storeFor) {
     remove(thread);
   }
 
-  const command = (name, fn) => vscode.commands.registerCommand('reviewChanges.' + name, arg => fn(arg).catch(report));
+  const command = (name, fn) => vscode.commands.registerCommand('reviewFlow.' + name, arg => fn(arg).catch(report));
   context.subscriptions.push(controller, changed, command('submit', submit), command('resolve', resolve),
     git.onDidOpenRepository(load), git.onDidCloseRepository(close), { dispose() {
       stores.clear();

@@ -1,5 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
+const manifest = require('./package.json');
 const { storeFor } = require('./src/store');
 
 const byId = { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false };
@@ -90,7 +91,7 @@ async function dispatch(store, { method, params, id }) {
     switch (method) {
       case 'initialize':
         reply.result = { protocolVersion: '2025-11-25', capabilities: { tools: {} },
-          serverInfo: { name: 'review-changes', version: require('./package.json').version } };
+          serverInfo: { name: manifest.name, version: manifest.version } };
         break;
       case 'ping': reply.result = {}; break;
       case 'tools/list': reply.result = { tools: store ? tools : [] }; break;

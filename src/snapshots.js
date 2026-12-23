@@ -55,7 +55,7 @@ function createSnapshots(git, load = review) {
         entry.root = undefined;
         entry.files = undefined;
         entry.error = true;
-        console.error('Review Changes:', error);
+        console.error('Review Flow:', error);
       } finally {
         running = false;
       }

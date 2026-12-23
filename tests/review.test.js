@@ -156,7 +156,7 @@ test('hidden view does not scan; bursts merge; hiding drops pending work', async
   await new Promise(setImmediate);
   assert.equal(indicators, false);
   showFolders = true;
-  configure({ affectsConfiguration: key => key === 'reviewChanges.showFolderIndicators' });
+  configure({ affectsConfiguration: key => key === 'reviewFlow.showFolderIndicators' });
   assert.equal(indicators, true);
   follow(editor('/repo/src/a'));
   follow(editor('/repo/old', 'git'));

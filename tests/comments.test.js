@@ -44,10 +44,10 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   const comments = start();
   assert.equal(controller.commentingRangeProvider.provideCommentingRanges(doc).length, 1);
   const thread = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));
-  await commands['reviewChanges.submit']({ thread, text: 'Why two?' });
+  await commands['reviewFlow.submit']({ thread, text: 'Why two?' });
   assert.equal(thread.collapsibleState, vscode.CommentThreadCollapsibleState.Collapsed);
   assert.equal(thread.hidden, undefined);
-  await commands['reviewChanges.submit']({ thread, text: 'Please explain.' });
+  await commands['reviewFlow.submit']({ thread, text: 'Please explain.' });
   assert.equal(thread.hidden, true);
   assert.equal(comments.counts.get(uri.fsPath), 1);
   const [summary] = cli('list');
@@ -69,7 +69,7 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   const flowSummary = cli('list').find(item => item.id === flowRecord.id);
   assert.equal(flowSummary.flow.title, 'Resolve a thread');
   assert.equal(cli('show', flowSummary.id.slice(0, 8)).flow.callPath, 'reviewServer.js:call() → store.js:resolve()');
-  await commands['reviewChanges.resolve'](flowThread);
+  await commands['reviewFlow.resolve'](flowThread);
   const other = join(home, 'second-checkout');
   await mkdir(other);
   assert.deepEqual(await (await storeFor(other, base)).list(), []);
@@ -90,8 +90,8 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   await disposed.promise;
   assert.equal(next.counts.size, 0);
   const local = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));
-  await commands['reviewChanges.submit']({ thread: local, text: 'Local resolution' });
-  await commands['reviewChanges.resolve'](local);
+  await commands['reviewFlow.submit']({ thread: local, text: 'Local resolution' });
+  await commands['reviewFlow.resolve'](local);
   assert.equal(next.counts.size, 0);
   assert.deepEqual(cli('list'), []);
   assert.equal(status(), before);

@@ -1,4 +1,4 @@
-# Review Changes
+# Review Flow
 
 Review a local Git checkout in VS Code. Browse changes by file, follow a call path across files, and leave comments without adding anything to the code. No pull request or hosted review service is required.
 
@@ -8,7 +8,7 @@ Review a local Git checkout in VS Code. Browse changes by file, follow a call pa
 
 Use desktop VS Code 1.151 or later with Git and the built-in Git extension enabled. The extension runs in VS Code. You do not need npm, a separate Node.js installation, or an AI client to review files and leave comments.
 
-1. Download [review-changes-0.1.0.vsix](releases/review-changes-0.1.0.vsix), or use the copy under `releases/` in your clone.
+1. Download [review-flow-0.1.0.vsix](releases/review-flow-0.1.0.vsix), or use the copy under `releases/` in your clone.
 2. Open the Command Palette in VS Code (`⇧⌘P` on macOS, `Ctrl+Shift+P` on Linux).
 3. Run **Extensions: Install from VSIX…** and select the file.
 4. Open a trusted Git checkout with local changes. In **Source Control**, expand **Review Changes**.
@@ -35,8 +35,8 @@ Use the gutter **+** on the working side of a changed file. Press Enter to post 
 
 | VS Code setting | Default | Effect |
 | --- | --- | --- |
-| `reviewChanges.showFolderIndicators` | `false` | Also show totals on expanded folders and repositories. |
-| `reviewChanges.submitOnEnter` | `true` | Turn off to use VS Code’s normal comment submission shortcut. |
+| `reviewFlow.showFolderIndicators` | `false` | Also show totals on expanded folders and repositories. |
+| `reviewFlow.submitOnEnter` | `true` | Turn off to use VS Code’s normal comment submission shortcut. |
 
 **Privacy:** Comments, code excerpts and flow reports are plain text under `~/.local/share/review-changes/`, keyed by the checkout’s real path. Excerpts can include unsaved edits. Branches in one checkout share reviews. Resolved threads stay on disk. A comment saves its original line numbers, not a moving code reference.
 
@@ -59,7 +59,7 @@ Add the following to your client's MCP configuration. Replace the example path w
   "mcpServers": {
     "review": {
       "command": "node",
-      "args": ["/Users/you/Tools/review-changes/reviewServer.js"]
+      "args": ["/Users/you/Tools/review-flow/reviewServer.js"]
     }
   }
 }
@@ -68,7 +68,7 @@ Add the following to your client's MCP configuration. Replace the example path w
 The server selects the Git checkout containing its starting directory. If the client starts elsewhere, add the **checkout under review** as a second argument:
 
 ```json
-"args": ["/Users/you/Tools/review-changes/reviewServer.js", "/Users/you/Projects/my-app"]
+"args": ["/Users/you/Tools/review-flow/reviewServer.js", "/Users/you/Projects/my-app"]
 ```
 
 Restart the server after changing checkouts. Only connect a client approved to read the code. Your client may send comments and excerpts to a model provider.
@@ -82,7 +82,7 @@ Restart the server after changing checkouts. Only connect a client approved to r
 
 Try asking: “Publish a Review Flow for my current Git changes. Show the main call paths in execution order.”
 
-For read-only access from a terminal, run `node /path/to/review-changes/cli.js list` in the reviewed checkout. Use `show ID_PREFIX` instead of `list` to inspect one thread. Check the current file before acting on an excerpt.
+For read-only access from a terminal, run `node /path/to/review-flow/cli.js list` in the reviewed checkout. Use `show ID_PREFIX` instead of `list` to inspect one thread. Check the current file before acting on an excerpt.
 
 ## Troubleshooting
 

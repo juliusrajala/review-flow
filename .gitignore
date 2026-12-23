@@ -1,6 +1,6 @@
 node_modules/
 *.vsix
-!releases/review-changes-0.1.0.vsix
+!releases/review-flow-0.1.0.vsix
 .DS_Store
 *.log
 .env*

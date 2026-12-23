@@ -37,7 +37,7 @@ function buildDiff(root, files, scope, git, vscode, deletion) {
   const key = createHash('sha256').update(JSON.stringify([scope, resources])).digest('hex');
   const label = scope === root ? basename(root) : scope.slice(root.length + 1, -1);
   const diff = { title: 'Review: ' + label, resources,
-    multiDiffSourceUri: vscode.Uri.parse('review-changes:/' + key) };
+    multiDiffSourceUri: vscode.Uri.parse('review-flow:/' + key) };
   if (full) snapshots.set(files, diff);
   return diff;
 }
@@ -60,7 +60,7 @@ async function openDiff(root, files, scope, node, git, vscode, range) {
   try {
     result = await vscode.commands.executeCommand('_workbench.openMultiDiffEditor', { ...diff, reveal });
   } catch (error) {
-    console.warn('Review Changes: multi-diff unavailable', error);
+    console.warn('Review Flow: multi-diff unavailable', error);
     if (node) return single(node, git, vscode, range);
     return vscode.window.showWarningMessage('Cannot open a continuous diff. Use Shift+click to open one file.');
   }

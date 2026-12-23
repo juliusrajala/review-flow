@@ -30,7 +30,7 @@ function activate(context) {
       const asset = name => web.asWebviewUri(vscode.Uri.joinPath(media, name));
       const nonce = randomBytes(16).toString('hex');
       const icons = await loadIcons(vscode, web, media).catch(error => {
-        console.warn('Review Changes: icon theme unavailable', error);
+        console.warn('Review Flow: icon theme unavailable', error);
       });
       if (token.isCancellationRequested) return;
       register(view, git, vscode, icons, comments, snapshots);
@@ -90,7 +90,7 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
     const roots = all.map(e => e.tree).filter(Boolean);
     const error = all.some(e => e.error);
     if (comments) for (const root of roots) countThreads(root, comments.counts);
-    const showFolderIndicators = vscode.workspace.getConfiguration('reviewChanges').get('showFolderIndicators', false);
+    const showFolderIndicators = vscode.workspace.getConfiguration('reviewFlow').get('showFolderIndicators', false);
     view.webview.postMessage({ roots, error, showFolderIndicators });
     follow(vscode.window.activeTextEditor);
   }
@@ -122,13 +122,13 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
       else visibility();
     } else if (message?.type === 'open' && view.visible) {
       return openReview(entries, message, git, vscode).catch(error =>
-        vscode.window.showErrorMessage('Review Changes: ' + error.message));
+        vscode.window.showErrorMessage('Review Flow: ' + error.message));
     }
   }
   const listeners = [view.onDidChangeVisibility(visibility), view.webview.onDidReceiveMessage(receive),
     vscode.window.onDidChangeActiveTextEditor(follow),
     vscode.workspace.onDidChangeConfiguration(event => {
-      if (event.affectsConfiguration('reviewChanges.showFolderIndicators')) render();
+      if (event.affectsConfiguration('reviewFlow.showFolderIndicators')) render();
     })];
   if (comments) listeners.push(comments.onChange(render));
   view.onDidDispose(() => {

@@ -1,6 +1,6 @@
 {
-  "name": "review-changes",
-  "displayName": "Review Changes",
+  "name": "review-flow",
+  "displayName": "Review Flow",
   "description": "Review local Git changes and reported call flows with continuous diffs and private inline comments.",
   "publisher": "local",
   "version": "0.1.0",
@@ -25,14 +25,14 @@
   },
   "contributes": {
     "configuration": {
-      "title": "Review Changes",
+      "title": "Review Flow",
       "properties": {
-        "reviewChanges.showFolderIndicators": {
+        "reviewFlow.showFolderIndicators": {
           "type": "boolean",
           "default": false,
           "description": "Show change and comment counts on expanded folders and repositories too. Collapsed rows always show totals."
         },
-        "reviewChanges.submitOnEnter": {
+        "reviewFlow.submitOnEnter": {
           "type": "boolean",
           "default": true,
           "description": "Press Enter to post a local review comment or reply. Press Shift+Enter for a new line. Turn this off to use Ctrl+Enter to post."
@@ -43,35 +43,35 @@
       {
         "key": "enter",
         "command": "editor.action.submitComment",
-        "when": "commentEditorFocused && commentController == reviewChanges && config.reviewChanges.submitOnEnter && !suggestWidgetVisible && !isComposing"
+        "when": "commentEditorFocused && commentController == reviewFlow && config.reviewFlow.submitOnEnter && !suggestWidgetVisible && !isComposing"
       },
       {
         "key": "shift+enter",
         "command": "type",
         "args": { "text": "\n" },
-        "when": "commentEditorFocused && commentController == reviewChanges && config.reviewChanges.submitOnEnter && !isComposing"
+        "when": "commentEditorFocused && commentController == reviewFlow && config.reviewFlow.submitOnEnter && !isComposing"
       }
     ],
     "commands": [
-      { "command": "reviewChanges.submit", "title": "Post Local Comment" },
-      { "command": "reviewChanges.resolve", "title": "Resolve Local Thread", "icon": "$(check)" },
+      { "command": "reviewFlow.submit", "title": "Post Local Comment" },
+      { "command": "reviewFlow.resolve", "title": "Resolve Local Thread", "icon": "$(check)" },
       { "command": "reviewFlow.open", "title": "Open Review Flow Call", "icon": "$(go-to-file)" },
       { "command": "reviewFlow.comment", "title": "Comment on Review Flow Call", "icon": "$(comment)" }
     ],
     "menus": {
       "comments/commentThread/context": [
-        { "command": "reviewChanges.submit", "when": "commentController == reviewChanges", "group": "inline@1" }
+        { "command": "reviewFlow.submit", "when": "commentController == reviewFlow", "group": "inline@1" }
       ],
       "comments/commentThread/title": [
-        { "command": "reviewChanges.resolve", "when": "commentController == reviewChanges && commentThread == localOpen", "group": "inline@1" }
+        { "command": "reviewFlow.resolve", "when": "commentController == reviewFlow && commentThread == localOpen", "group": "inline@1" }
       ],
       "view/item/context": [
         { "command": "reviewFlow.open", "when": "view == local.reviewFlow && (viewItem == flowNode || viewItem == removedFlowNode)", "group": "navigation" },
         { "command": "reviewFlow.comment", "when": "view == local.reviewFlow && viewItem == flowNode", "group": "inline@2" }
       ],
       "commandPalette": [
-        { "command": "reviewChanges.submit", "when": "false" },
-        { "command": "reviewChanges.resolve", "when": "false" },
+        { "command": "reviewFlow.submit", "when": "false" },
+        { "command": "reviewFlow.resolve", "when": "false" },
         { "command": "reviewFlow.open", "when": "false" },
         { "command": "reviewFlow.comment", "when": "false" }
       ]
