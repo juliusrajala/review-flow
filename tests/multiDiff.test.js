@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { openReview } = require('./multiDiff');
+const { openReview } = require('../src/multiDiff');
 
 function fixture() {
   const root = '/repo';

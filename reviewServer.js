@@ -1,9 +1,31 @@
-const { randomBytes } = require('node:crypto');
-const { writeFile } = require('node:fs/promises');
-const { createServer } = require('node:http');
-const { storeFor } = require('./store');
+const { spawnSync } = require('node:child_process');
+const { createInterface } = require('node:readline');
+const { storeFor } = require('./src/store');
 
 const byId = { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false };
+// Describe the node once. The store checks every level.
+const nodeSchema = {
+  type: 'object', properties: {
+    symbol: { type: 'string', minLength: 1, maxLength: 300, pattern: '^.+:[A-Za-z_$][A-Za-z0-9_$]*\\(\\)$' },
+    file: { type: 'string', minLength: 1, maxLength: 1024 },
+    line: { type: 'integer', minimum: 1, maximum: 1000000 },
+    endLine: { type: 'integer', minimum: 1, maximum: 1000000 },
+    change: { type: 'string', enum: ['added', 'modified', 'removed', 'context'] },
+    description: { type: 'string', maxLength: 2000 },
+    children: { type: 'array', maxItems: 256, items: { type: 'object', description: 'Another node with the same fields, including optional children.' } }
+  }, required: ['symbol', 'file', 'line', 'change'], additionalProperties: false
+};
+const flowSchema = {
+  type: 'object', properties: {
+    base: { anyOf: [{ type: 'string', maxLength: 128 }, { type: 'null' }] },
+    flows: { type: 'array', maxItems: 32, items: {
+      type: 'object', properties: {
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        nodes: { type: 'array', maxItems: 256, items: nodeSchema }
+      }, required: ['title', 'nodes'], additionalProperties: false
+    } }
+  }, required: ['base', 'flows'], additionalProperties: false
+};
 const tools = [
   {
     name: 'review_list',
@@ -19,9 +41,14 @@ const tools = [
     name: 'review_resolve',
     description: 'Mark one thread resolved in VS Code. Only use when asked to resolve it. Use the full ID from review_list. This does not edit code.',
     inputSchema: byId
+  },
+  {
+    name: 'review_publish_flow',
+    description: 'Replace the Review Flow report for this checkout. Use the full HEAD commit as base (null before the first commit), path/file.js:function() symbols, checkout-relative files, and 1-based inclusive lines. Children are calls in execution order. Publish all flows together (16 KiB, 256 calls, 16 levels).',
+    inputSchema: flowSchema
   }
 ].map(tool => ({ ...tool, annotations: {
-  readOnlyHint: tool.name !== 'review_resolve', idempotentHint: true, openWorldHint: false
+  readOnlyHint: !['review_resolve', 'review_publish_flow'].includes(tool.name), idempotentHint: true, openWorldHint: false
 } }));
 
 function content(value, isError = false) {
@@ -30,6 +57,14 @@ function content(value, isError = false) {
 
 async function call(store, { name, arguments: args = {} }) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return content('Invalid arguments.', true);
+  if (name === 'review_publish_flow') {
+    try {
+      const { base, flows } = await store.saveFlow(args);
+      return content({ published: { base, flows: flows.map(({ title }) => ({ title })) } });
+    } catch (error) {
+      return content('Invalid flow report: ' + error.message, true);
+    }
+  }
   if (name === 'review_list' && !Object.keys(args).length) {
     const open = (await store.list()).filter(thread => !thread.resolved);
     return content(open.map(({ context, ...summary }) => summary));
@@ -47,53 +82,55 @@ async function call(store, { name, arguments: args = {} }) {
   return content('Unknown review tool.', true);
 }
 
-// Stateless MCP over HTTP. The session bridge injects the bearer on this route only.
-function reviewServer(store, token) {
-  return createServer({ requestTimeout: 10000 }, async (req, res) => {
-    if (req.method !== 'POST' || req.url !== '/review') return res.writeHead(404).end();
-    if (req.headers.authorization !== 'Bearer ' + token) return res.writeHead(403).end();
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Type', 'application/json');
+const maxBytes = 16384;
+
+async function dispatch(store, { method, params, id }) {
+  const reply = { jsonrpc: '2.0', id };
+  try {
+    switch (method) {
+      case 'initialize':
+        reply.result = { protocolVersion: '2025-11-25', capabilities: { tools: {} },
+          serverInfo: { name: 'review-changes', version: require('./package.json').version } };
+        break;
+      case 'ping': reply.result = {}; break;
+      case 'tools/list': reply.result = { tools: store ? tools : [] }; break;
+      case 'tools/call':
+        reply.result = store ? await call(store, params ?? {}) : content('Start the server in a Git checkout.', true);
+        break;
+      default: reply.error = { code: -32601, message: 'Method not found' };
+    }
+  } catch {
+    reply.error = { code: -32603, message: 'Cannot access local reviews.' };
+  }
+  return reply;
+}
+
+// Bind the host session once. A tool call cannot supply a different checkout.
+async function stdio(workspace) {
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: workspace, encoding: 'utf8' });
+  if (git.error) throw git.error;
+  if (workspace && git.status !== 0) throw Error('The configured directory is not a Git checkout.');
+  const store = git.status === 0 ? await storeFor(git.stdout.replace(/\n$/, '')) : null;
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const line of lines) {
     let request;
     try {
-      let body = '';
-      for await (const chunk of req.setEncoding('utf8')) {
-        body += chunk;
-        if (body.length > 16384) return res.writeHead(413).end();
-      }
-      request = JSON.parse(body);
+      request = JSON.parse(line);
     } catch {
-      return res.writeHead(400).end();
+      console.log(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+      continue;
     }
-    if (request?.jsonrpc !== '2.0') return res.writeHead(400).end();
-    const { method, id, params } = request;
-    if (id === undefined) return res.writeHead(202).end();
-    const send = response => res.end(JSON.stringify({ jsonrpc: '2.0', id, ...response }));
-    try {
-      switch (method) {
-        case 'initialize':
-          return send({ result: { protocolVersion: '2025-11-25', capabilities: { tools: {} },
-            serverInfo: { name: 'review-changes', version: '0.0.1' } } });
-        case 'ping': return send({ result: {} });
-        case 'tools/list': return send({ result: { tools } });
-        case 'tools/call': return send({ result: await call(store, params ?? {}) });
-        default: return send({ error: { code: -32601, message: 'Method not found' } });
-      }
-    } catch {
-      send({ error: { code: -32603, message: 'Cannot access local review comments.' } });
-    }
-  });
+    if (request?.jsonrpc !== '2.0' || request.id === undefined) continue;
+    const response = Buffer.byteLength(line) > maxBytes
+      ? { jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Request exceeds 16 KiB.' } }
+      : await dispatch(store, request);
+    console.log(JSON.stringify(response));
+  }
 }
 
-async function main([workspace, tokenPath]) {
-  const store = await storeFor(workspace);
-  const token = randomBytes(32).toString('hex');
-  await writeFile(tokenPath, token, { flag: 'wx', mode: 0o600 });
-  const server = reviewServer(store, token);
-  server.listen(0, '127.0.0.1', () => console.log(server.address().port));
-  // The launcher owns the other end of the pipe. Do not outlive it.
-  process.stdin.on('end', () => server.close()).resume();
-}
+if (require.main === module) stdio(process.argv[2]).catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
 
-if (require.main === module) main(process.argv.slice(2));
-module.exports = { reviewServer };
+module.exports = { dispatch };

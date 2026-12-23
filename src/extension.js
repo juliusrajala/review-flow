@@ -1,18 +1,16 @@
 const { randomBytes } = require('node:crypto');
-const { review } = require('./review');
 const { loadIcons } = require('./icons');
 const { openReview } = require('./multiDiff');
+const { createSnapshots } = require('./snapshots');
+const { registerFlowView } = require('./flowView');
 
-function serialize(node, id, files, icons, root = true) {
+function serialize(node, id, icons, root = true) {
   const { name, added, removed, skipped, badge } = node;
   const row = { id, name, added, removed, skipped, badge };
   if (icons) row.icons = icons(name, !!node.children, root);
   if (node.children) {
-    row.children = [...node.children.entries()]
-      .sort(([, a], [, b]) => Number(!!b.children) - Number(!!a.children) || a.name.localeCompare(b.name))
-      .map(([key, child]) => serialize(child, id.replace(/\/$/, '') + '/' + key, files, icons, false));
-  } else {
-    files.set(id, node);
+    row.children = Array.from(node.children, ([key, child]) =>
+      serialize(child, id.replace(/\/$/, '') + '/' + key, icons, false));
   }
   return row;
 }
@@ -21,6 +19,9 @@ function activate(context) {
   const vscode = require('vscode');
   const git = vscode.extensions.getExtension('vscode.git').exports.getAPI(1);
   const comments = require('./comments').registerComments(context, vscode, git);
+  const snapshots = createSnapshots(git);
+  context.subscriptions.push(snapshots);
+  registerFlowView(context, vscode, git, snapshots, comments);
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('local.reviewChanges', {
     async resolveWebviewView(view, context, token) {
@@ -32,7 +33,7 @@ function activate(context) {
         console.warn('Review Changes: icon theme unavailable', error);
       });
       if (token.isCancellationRequested) return;
-      register(view, git, vscode, icons, comments);
+      register(view, git, vscode, icons, comments, snapshots);
       web.html = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
@@ -54,10 +55,12 @@ function countThreads(row, counts) {
   return row.threads;
 }
 
-function register(view, git, vscode, icons, comments) {
+function register(view, git, vscode, icons, comments, sharedSnapshots) {
+  const snapshots = sharedSnapshots ?? createSnapshots(git);
   const entries = new Map();
   let ready = false;
   let lastActive;
+  let unsubscribe;
 
   function follow(editor) {
     if (!ready || !view.visible) return;
@@ -92,69 +95,31 @@ function register(view, git, vscode, icons, comments) {
     follow(vscode.window.activeTextEditor);
   }
 
-  function watch(repo) {
-    if (!ready || !view.visible || repo.rootUri.scheme !== 'file') return;
-    const path = repo.rootUri.fsPath;
-    if (entries.has(path)) return;
-    const controller = new AbortController();
-    let timer, running = false, pending = false;
-    const entry = { dispose() {
-      controller.abort();
-      clearTimeout(timer);
-      listener.dispose();
-    }};
-    entries.set(path, entry);
-    function schedule() {
-      clearTimeout(timer);
-      timer = setTimeout(refresh, 300);
+  function update(shared) {
+    for (const path of entries.keys()) if (!shared.has(path)) entries.delete(path);
+    for (const [path, { root, files, error }] of shared) {
+      if (files && entries.get(path)?.files === files) continue;
+      const tree = root?.children.size ? serialize(root, path, icons) : undefined;
+      entries.set(path, { error, files, tree });
     }
-    async function refresh() {
-      if (running) { pending = true; return; }
-      running = true;
-      try {
-        const root = await review(repo, controller.signal);
-        if (controller.signal.aborted) return;
-        entry.files = new Map();
-        entry.tree = root.children.size ? serialize(root, path, entry.files, icons) : undefined;
-        entry.error = false;
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        entry.files = undefined;
-        entry.tree = undefined;
-        entry.error = true;
-        console.error('Review Changes:', error);
-      } finally {
-        running = false;
-      }
-      if (controller.signal.aborted) return;
-      render();
-      if (pending) { pending = false; schedule(); }
-    }
-    const listener = repo.state.onDidChange(schedule);
-    refresh();
-  }
-  function close(repo) {
-    if (repo.rootUri.scheme !== 'file') return;
-    const path = repo.rootUri.fsPath;
-    entries.get(path)?.dispose();
-    entries.delete(path);
     render();
   }
-  function stop() {
-    for (const entry of entries.values()) entry.dispose();
+  function visibility() {
+    if (view.visible && ready) {
+      unsubscribe ??= snapshots.subscribe(update);
+      return;
+    }
+    unsubscribe?.();
+    unsubscribe = undefined;
     entries.clear();
     lastActive = undefined;
-  }
-  function visibility() {
-    if (view.visible && ready) git.repositories.forEach(watch);
-    else stop();
   }
   function receive(message) {
     if (message?.type === 'ready') {
       ready = true;
       lastActive = undefined;
-      visibility();
-      render();
+      if (unsubscribe) render();
+      else visibility();
     } else if (message?.type === 'open' && view.visible) {
       return openReview(entries, message, git, vscode).catch(error =>
         vscode.window.showErrorMessage('Review Changes: ' + error.message));
@@ -164,11 +129,11 @@ function register(view, git, vscode, icons, comments) {
     vscode.window.onDidChangeActiveTextEditor(follow),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (event.affectsConfiguration('reviewChanges.showFolderIndicators')) render();
-    }),
-    git.onDidOpenRepository(watch), git.onDidCloseRepository(close)];
+    })];
   if (comments) listeners.push(comments.onChange(render));
   view.onDidDispose(() => {
-    stop();
+    unsubscribe?.();
+    if (!sharedSnapshots) snapshots.dispose();
     for (const listener of listeners) listener.dispose();
   });
 }

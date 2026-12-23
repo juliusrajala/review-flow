@@ -1,12 +1,20 @@
 {
   "name": "review-changes",
   "displayName": "Review Changes",
+  "description": "Review local Git changes and reported call flows with continuous diffs and private inline comments.",
   "publisher": "local",
-  "version": "0.0.1",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "categories": ["SCM Providers"],
+  "files": [
+    "src/*.js", "reviewServer.js", "media/tree.css", "media/tree.js",
+    "docs/review-flow.md", "docs/review.png"
+  ],
   "engines": {
     "vscode": "^1.151.0"
   },
-  "main": "./extension.js",
+  "main": "./src/extension.js",
   "extensionDependencies": [
     "vscode.git"
   ],
@@ -22,7 +30,7 @@
         "reviewChanges.showFolderIndicators": {
           "type": "boolean",
           "default": false,
-          "description": "Always show change and comment counts on folders and repositories. Otherwise, show them on hover or keyboard focus."
+          "description": "Show change and comment counts on expanded folders and repositories too. Collapsed rows always show totals."
         },
         "reviewChanges.submitOnEnter": {
           "type": "boolean",
@@ -46,7 +54,9 @@
     ],
     "commands": [
       { "command": "reviewChanges.submit", "title": "Post Local Comment" },
-      { "command": "reviewChanges.resolve", "title": "Resolve Local Thread", "icon": "$(check)" }
+      { "command": "reviewChanges.resolve", "title": "Resolve Local Thread", "icon": "$(check)" },
+      { "command": "reviewFlow.open", "title": "Open Review Flow Call", "icon": "$(go-to-file)" },
+      { "command": "reviewFlow.comment", "title": "Comment on Review Flow Call", "icon": "$(comment)" }
     ],
     "menus": {
       "comments/commentThread/context": [
@@ -55,9 +65,15 @@
       "comments/commentThread/title": [
         { "command": "reviewChanges.resolve", "when": "commentController == reviewChanges && commentThread == localOpen", "group": "inline@1" }
       ],
+      "view/item/context": [
+        { "command": "reviewFlow.open", "when": "view == local.reviewFlow && (viewItem == flowNode || viewItem == removedFlowNode)", "group": "navigation" },
+        { "command": "reviewFlow.comment", "when": "view == local.reviewFlow && viewItem == flowNode", "group": "inline@2" }
+      ],
       "commandPalette": [
         { "command": "reviewChanges.submit", "when": "false" },
-        { "command": "reviewChanges.resolve", "when": "false" }
+        { "command": "reviewChanges.resolve", "when": "false" },
+        { "command": "reviewFlow.open", "when": "false" },
+        { "command": "reviewFlow.comment", "when": "false" }
       ]
     },
     "views": {
@@ -67,11 +83,17 @@
           "type": "webview",
           "name": "Review Changes",
           "visibility": "collapsed"
+        },
+        {
+          "id": "local.reviewFlow",
+          "name": "Review Flow",
+          "visibility": "collapsed"
         }
       ]
     }
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links --out releases/"
   }
 }

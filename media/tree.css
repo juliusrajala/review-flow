@@ -26,7 +26,7 @@ body {
 }
 [role=treeitem]:hover { background: var(--vscode-list-hoverBackground); }
 [role=treeitem]:focus { background: var(--vscode-list-activeSelectionBackground); outline: 1px solid var(--vscode-focusBorder); }
-#tree:not(.show-folder-indicators) .folder:not(:hover):not(:focus-within) :is(.threads, .added, .removed) {
+#tree:not(.show-folder-indicators) .folder[aria-expanded=true] :is(.threads, .added, .removed) {
   visibility: hidden;
 }
 .review {

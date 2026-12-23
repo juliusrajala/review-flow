@@ -1,0 +1,107 @@
+const { review } = require('./review');
+
+function collect(node, files) {
+  if (node.children) {
+    // Both views must open the same ordered list to reuse the multi-diff tab.
+    node.children = new Map([...node.children].sort(([, a], [, b]) =>
+      Number(!!b.children) - Number(!!a.children) || a.name.localeCompare(b.name)));
+    for (const child of node.children.values()) collect(child, files);
+  } else if (node.change) {
+    files.set(node.change.uri.fsPath, node);
+  }
+}
+
+// Both views subscribe to these raw Git snapshots. Webview icons stay local.
+function createSnapshots(git, load = review) {
+  const entries = new Map();
+  const listeners = new Set();
+  let disposed = false;
+
+  function notify() {
+    for (const listener of [...listeners]) listener(entries);
+  }
+
+  function watch(repo) {
+    if (disposed || !listeners.size || repo.rootUri.scheme !== 'file') return;
+    const path = repo.rootUri.fsPath;
+    if (entries.has(path)) return;
+    const controller = new AbortController();
+    let timer, running = false, pending = false;
+    const entry = { rootPath: path, root: undefined, files: undefined, error: undefined, head: null, dispose() {
+      controller.abort();
+      clearTimeout(timer);
+      listener.dispose();
+    } };
+    entries.set(path, entry);
+    function schedule() {
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 300);
+    }
+    async function refresh() {
+      if (running) { pending = true; return; }
+      running = true;
+      const head = repo.state.HEAD?.commit ?? null;
+      try {
+        const root = await load(repo, controller.signal);
+        if (controller.signal.aborted) return;
+        const files = new Map();
+        collect(root, files);
+        entry.root = root;
+        entry.files = files;
+        entry.head = head;
+        entry.error = false;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        entry.root = undefined;
+        entry.files = undefined;
+        entry.error = true;
+        console.error('Review Changes:', error);
+      } finally {
+        running = false;
+      }
+      if (controller.signal.aborted) return;
+      notify();
+      if (pending) { pending = false; schedule(); }
+    }
+    const listener = repo.state.onDidChange(schedule);
+    refresh();
+  }
+
+  function close(repo) {
+    if (repo.rootUri.scheme !== 'file') return;
+    const path = repo.rootUri.fsPath;
+    entries.get(path)?.dispose();
+    entries.delete(path);
+    notify();
+  }
+
+  function stop() {
+    for (const entry of entries.values()) entry.dispose();
+    entries.clear();
+  }
+
+  function subscribe(listener) {
+    listeners.add(listener);
+    if (listeners.size === 1) git.repositories.forEach(watch);
+    listener(entries);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      listeners.delete(listener);
+      if (!listeners.size) stop();
+    };
+  }
+
+  const openings = git.onDidOpenRepository(repo => { if (listeners.size) watch(repo); });
+  const closings = git.onDidCloseRepository(close);
+  return { entries, subscribe, dispose() {
+    disposed = true;
+    openings.dispose();
+    closings.dispose();
+    listeners.clear();
+    stop();
+  } };
+}
+
+module.exports = { createSnapshots, collect };

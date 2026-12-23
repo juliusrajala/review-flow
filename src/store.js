@@ -1,8 +1,9 @@
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { watch } = require('node:fs');
 const { mkdir, open, readFile, readdir, realpath, rename, rm } = require('node:fs/promises');
+const { validateReport } = require('./reviewFlow');
 const { homedir } = require('node:os');
-const { join, relative, isAbsolute } = require('node:path');
+const { basename, dirname, join, relative, isAbsolute } = require('node:path');
 
 const threadId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
@@ -11,11 +12,23 @@ function inside(root, file) {
   return path && path !== '..' && !path.startsWith('../') && !isAbsolute(path);
 }
 
+// Resolve existing parents before mkdir can create anything in the checkout.
+async function storagePath(path) {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (error.code !== 'ENOENT' || dirname(path) === path) throw error;
+    return join(await storagePath(dirname(path)), basename(path));
+  }
+}
+
 async function storeFor(checkout, base = join(homedir(), '.local/share/review-changes')) {
   const root = await realpath(checkout);
   const key = createHash('sha256').update(root).digest('hex');
-  const dir = join(base, key);
-  if (!isAbsolute(base) || inside(root, dir) || root === dir) throw Error('Review storage must be outside the checkout.');
+  if (!isAbsolute(base)) throw Error('Review storage needs an absolute path.');
+  const dir = join(await storagePath(base), key);
+  if (inside(root, dir) || root === dir) throw Error('Review storage must be outside the checkout.');
+  if (await storagePath(dir) !== dir) throw Error('Unsafe review directory.');
 
   function validate(record) {
     if (typeof record.id !== 'string' || !threadId.test(record.id) || !record.file || isAbsolute(record.file) ||
@@ -76,6 +89,11 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await update(record.id, current => {
       if (current?.resolved) throw Error('This review thread is already resolved.');
+      // Two windows can both start a reply from the same saved thread.
+      if (current && (record.messages.length !== current.messages.length + 1 ||
+          current.messages.some((message, index) => record.messages[index] !== message))) {
+        throw Error('This thread changed in another window. Reload before replying.');
+      }
       return record;
     });
   }
@@ -99,7 +117,62 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
     return watcher;
   }
 
-  return { list, get, save, resolve, onResolved };
+  async function saveFlow(input) {
+    const report = validateReport(input);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const target = await realpath(dir);
+    if (target === root || inside(root, target)) throw Error('Unsafe review directory.');
+    const temp = join(target, 'flow.snapshot.' + randomUUID() + '.tmp');
+    const handle = await open(temp, 'wx', 0o600);
+    let published = false;
+    try {
+      await handle.writeFile(JSON.stringify(report));
+      await handle.sync();
+      await rename(temp, join(target, 'flow.snapshot'));
+      published = true;
+      return report;
+    } finally {
+      await handle.close();
+      if (!published) await rm(temp, { force: true });
+    }
+  }
+
+  async function loadFlow() {
+    try {
+      return validateReport(JSON.parse(await readFile(join(dir, 'flow.snapshot'), 'utf8')));
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  function onFlowChange(notify, report) {
+    let closed = false;
+    let watcher;
+    let version = 0;
+    async function callback(_, name) {
+      if (closed || (name && name !== 'flow.snapshot')) return;
+      const ticket = ++version;
+      try {
+        const value = await loadFlow();
+        if (!closed && ticket === version) notify(value);
+      } catch (error) {
+        if (!closed && ticket === version) report(error);
+      }
+    }
+    // Create the private directory before watching. The initial read also
+    // captures a publication that happens while this setup is in progress.
+    const ready = mkdir(dir, { recursive: true, mode: 0o700 }).then(() => {
+      if (closed) return;
+      watcher = watch(dir, { persistent: false }, callback);
+      watcher.on('error', report);
+      return callback();
+    });
+    ready.catch(error => { if (!closed) report(error); });
+    return { ready, close() { closed = true; watcher?.close(); watcher = undefined; } };
+  }
+
+  return { list, get, save, resolve, onResolved, saveFlow, loadFlow, onFlowChange };
 }
 
 module.exports = { storeFor };

@@ -2,9 +2,10 @@ const { randomUUID } = require('node:crypto');
 const { join, relative } = require('node:path');
 const { storeFor } = require('./store');
 
-function capture(doc, range, repo, text) {
+function capture(doc, range, repo, text, flow) {
   const start = range.start.line;
   const end = range.end.line;
+  if (end >= doc.lineCount) throw Error('The review line range is stale.');
   const first = Math.max(0, start - 3);
   const last = Math.min(doc.lineCount - 1, end + 3);
   if (end - start >= 100) throw Error('Select at most 100 lines.');
@@ -19,7 +20,8 @@ function capture(doc, range, repo, text) {
     id: randomUUID(), created: new Date().toISOString(), resolved: false,
     file: relative(repo.rootUri.fsPath, doc.uri.fsPath), start: start + 1, end: end + 1,
     branch: head?.name, commit: head?.commit, unsaved: doc.isDirty,
-    context: { first: first + 1, lines }, messages: [text]
+    context: { first: first + 1, lines }, messages: [text],
+    ...(flow ? { flow } : {})
   };
 }
 
@@ -109,7 +111,7 @@ function registerComments(context, vscode, git, storage = storeFor) {
     }
   };
 
-  async function submit({ thread, text }) {
+  async function submit({ thread, text }, flow) {
     if (!text.trim()) return;
     const repo = git.getRepository(thread.uri);
     const store = await stores.get(repo?.rootUri.fsPath);
@@ -117,7 +119,7 @@ function registerComments(context, vscode, git, storage = storeFor) {
     const previous = records.get(thread);
     const record = previous
       ? { ...previous, messages: [...previous.messages, text] }
-      : capture(await vscode.workspace.openTextDocument(thread.uri), thread.range, repo, text);
+      : capture(await vscode.workspace.openTextDocument(thread.uri), thread.range, repo, text, flow);
     await store.save(record);
     display(thread, record);
     watchResolutions(repo.rootUri.fsPath, store);
@@ -125,6 +127,22 @@ function registerComments(context, vscode, git, storage = storeFor) {
     // Send the first collapse with the comments. Hiding an empty draft deletes it.
     if (previous) await thread.hide();
     else thread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
+  }
+
+  async function addFlow({ uri, root, flow, text }) {
+    if (!text?.trim()) throw Error('Enter a comment first.');
+    if (uri.scheme !== 'file') throw Error('Flow comments require a working-tree file.');
+    const repo = git.getRepository(uri);
+    if (!repo || repo.rootUri.fsPath !== root) throw Error('The call is outside the report checkout.');
+    const range = new vscode.Range(flow.range.start - 1, 0, flow.range.end - 1, 0);
+    const thread = controller.createCommentThread(uri, range, []);
+    try {
+      await submit({ thread, text }, flow);
+      return thread;
+    } catch (error) {
+      thread.dispose();
+      throw error;
+    }
   }
 
   async function resolve(thread) {
@@ -144,7 +162,7 @@ function registerComments(context, vscode, git, storage = storeFor) {
       watchers.clear();
     } });
   git.repositories.forEach(load);
-  return { counts, onChange: changed.event };
+  return { counts, onChange: changed.event, addFlow };
 }
 
 module.exports = { registerComments };

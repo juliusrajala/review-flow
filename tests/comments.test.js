@@ -1,11 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, mkdir, writeFile, readFile, rm } = require('node:fs/promises');
+const { mkdtemp, mkdir, writeFile, readFile, rm, symlink } = require('node:fs/promises');
 const { execFileSync } = require('node:child_process');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { registerComments } = require('./comments');
-const { storeFor } = require('./store');
+const { registerComments } = require('../src/comments');
+const { storeFor } = require('../src/store');
 
 test('post, read, restore and resolve without changing the checkout', async t => {
   const home = await mkdtemp(join(tmpdir(), 'local-reviews-'));
@@ -13,7 +13,7 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   const root = join(home, 'checkout');
   const base = join(home, '.local/share/review-changes');
   const options = { cwd: root, encoding: 'utf8', env: { ...process.env, HOME: home } };
-  const cli = (...args) => JSON.parse(execFileSync(process.execPath, [join(__dirname, 'cli.js'), ...args], options));
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath, [join(__dirname, '..', 'cli.js'), ...args], options));
   const status = () => execFileSync('git', ['status', '--porcelain', '-uall'], options);
   await mkdir(root);
   execFileSync('git', ['init', '-q', '-b', 'main'], options);
@@ -56,6 +56,20 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   assert.equal(record.start, 2);
   assert.equal(record.file, 'sample.js');
   assert.equal(record.messages.length, 2);
+  await assert.rejects(comments.addFlow({ uri, root: '/elsewhere', text: 'Not here' }), /outside/);
+  const flowThread = await comments.addFlow({
+    uri, root,
+    flow: { title: 'Resolve a thread', callPath: 'reviewServer.js:call() → store.js:resolve()', symbol: 'store.js:resolve()', range: { start: 2, end: 2 }, side: 'working' },
+    text: 'Why persist here?'
+  });
+  assert.equal(flowThread.comments[0].body, 'Why persist here?');
+  const flowRecord = await (await storeFor(root, base)).list().then(list => list.find(item => item.flow));
+  assert.deepEqual(flowRecord.flow.callPath, 'reviewServer.js:call() → store.js:resolve()');
+  assert.equal(flowRecord.messages[0], 'Why persist here?');
+  const flowSummary = cli('list').find(item => item.id === flowRecord.id);
+  assert.equal(flowSummary.flow.title, 'Resolve a thread');
+  assert.equal(cli('show', flowSummary.id.slice(0, 8)).flow.callPath, 'reviewServer.js:call() → store.js:resolve()');
+  await commands['reviewChanges.resolve'](flowThread);
   const other = join(home, 'second-checkout');
   await mkdir(other);
   assert.deepEqual(await (await storeFor(other, base)).list(), []);
@@ -83,4 +97,7 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   assert.equal(status(), before);
   assert.equal(await readFile(uri.fsPath, 'utf8'), source);
   await assert.rejects(storeFor(root, join(root, 'reviews')), /outside/);
+  const alias = join(home, 'redirect');
+  await symlink(root, alias);
+  await assert.rejects(storeFor(root, join(alias, 'private')), /outside/);
 });

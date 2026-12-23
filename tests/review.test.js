@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const { mkdtemp, rm, writeFile, symlink } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { review } = require('./review');
+const { review } = require('../src/review');
 
 test('icon lookup prefers exact names, compound extensions and named folders', () => {
-  const { iconKeys } = require('./icons');
+  const { iconKeys } = require('../src/icons');
   const theme = {
     file: 'file', fileNames: { 'package.json': 'package' },
     fileExtensions: { json: 'json', 'test.js': 'test', js: 'js' },
@@ -43,7 +43,8 @@ test('one comparison covers all tracked files and nested totals', async () => {
   assert.equal(src.children.get('lib/').removed, 3);
   assert.equal(src.children.get('b').badge, 'D');
   const files = new Map();
-  const tree = require('./extension').serialize(root, '/repo', files);
+  require('../src/snapshots').collect(root, files);
+  const tree = require('../src/extension').serialize(root, '/repo');
   const [lib, b] = tree.children[0].children;
   assert.equal(lib.children[0].id, '/repo/src/lib/a');
   assert.equal(b.badge, 'D');
@@ -64,6 +65,39 @@ test('count new text once; skip links, binaries, missing and large files', async
     ({ uri: { fsPath: join(path, name) }, status: 7 }));
   const root = await review(repo, new AbortController().signal);
   assert.deepEqual([root.added, root.skipped], [2, 4]);
+});
+
+test('both views share one comparison and release it after the last unsubscribe', async t => {
+  const repo = repository();
+  let active = 0, comparisons = 0, status;
+  repo.state.onDidChange = fn => {
+    status = fn;
+    active++;
+    return { dispose() { active--; } };
+  };
+  repo.diffBetweenWithStats2 = async () => { comparisons++; return []; };
+  const disposable = { dispose() {} };
+  const snapshots = require('../src/snapshots').createSnapshots({
+    repositories: [repo], onDidOpenRepository: () => disposable, onDidCloseRepository: () => disposable
+  });
+  t.after(() => snapshots.dispose());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const updates = [[], []];
+  const [changes, flow] = updates.map(list => snapshots.subscribe(entries => list.push(entries.get('/repo').files)));
+  await new Promise(setImmediate);
+  assert.equal(active, 1);
+  assert.equal(comparisons, 1);
+  assert.ok(updates[0].at(-1) instanceof Map);
+  assert.equal(updates[0].at(-1), updates[1].at(-1));
+  changes();
+  status();
+  t.mock.timers.tick(300);
+  await new Promise(setImmediate);
+  assert.equal(comparisons, 2);
+  assert.equal(updates[1].length, updates[0].length + 1);
+  flow();
+  assert.equal(active, 0);
+  assert.equal(snapshots.entries.size, 0);
 });
 
 test('hidden view does not scan; bursts merge; hiding drops pending work', async t => {
@@ -105,7 +139,7 @@ test('hidden view does not scan; bursts merge; hiding drops pending work', async
     onDidCloseRepository(fn) { close = fn; return disposable; }
   };
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  require('./extension').register(view, git, {
+  require('../src/extension').register(view, git, {
     workspace: {
       getConfiguration: () => ({ get: () => showFolders }),
       onDidChangeConfiguration(fn) { configure = fn; return disposable; }

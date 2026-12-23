@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 const { execFileSync } = require('node:child_process');
-const { storeFor } = require('./store');
+const { storeFor } = require('./src/store');
 
 async function main([command, id]) {
   if (command !== 'list' && !(command === 'show' && id)) {
