@@ -5,7 +5,7 @@ import manifest from '../package.json' with { type: 'json' };
 import { storeFor } from './store.ts';
 
 interface ToolCall { name?: string; arguments?: Record<string, unknown> }
-interface Request { method: string; params?: ToolCall; id: string | number | null }
+interface Request { jsonrpc: '2.0'; method: string; params?: ToolCall; id: string | number | null }
 interface Reply {
   jsonrpc: '2.0';
   id: Request['id'];
@@ -110,25 +110,39 @@ async function call(store: Store, { name, arguments: args = {} }: ToolCall) {
 
 const maxBytes = 16384;
 
-async function dispatch(store: Checkout | null, { method, params, id }: Request) {
+async function dispatch(store: Checkout | null, { method, params, id }: Request): Promise<Reply> {
   const reply: Reply = { jsonrpc: '2.0', id };
+  const handlers: Record<string, () => unknown> = {
+    initialize: () => ({ protocolVersion: '2025-11-25', capabilities: { tools: {} },
+      serverInfo: { name: manifest.name, version: manifest.version } }),
+    ping: () => ({}),
+    'tools/list': () => ({ tools: store ? tools : [] }),
+    'tools/call': async () => store
+      ? call(await store.active(), params ?? {})
+      : content('Start the server in a Git checkout.', true)
+  };
   try {
-    switch (method) {
-      case 'initialize':
-        reply.result = { protocolVersion: '2025-11-25', capabilities: { tools: {} },
-          serverInfo: { name: manifest.name, version: manifest.version } };
-        break;
-      case 'ping': reply.result = {}; break;
-      case 'tools/list': reply.result = { tools: store ? tools : [] }; break;
-      case 'tools/call':
-        reply.result = store ? await call(await store.active(), params ?? {}) : content('Start the server in a Git checkout.', true);
-        break;
-      default: reply.error = { code: -32601, message: 'Method not found' };
-    }
+    const handler = handlers[method];
+    if (!handler) reply.error = { code: -32601, message: 'Method not found' };
+    else reply.result = await handler();
   } catch {
     reply.error = { code: -32603, message: 'Cannot access local reviews.' };
   }
   return reply;
+}
+
+async function handleLine(store: Checkout | null, line: string): Promise<Reply | undefined> {
+  let request: Request;
+  try {
+    request = JSON.parse(line);
+  } catch {
+    return { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } };
+  }
+  if (request?.jsonrpc !== '2.0' || request.id === undefined) return;
+  if (Buffer.byteLength(line) > maxBytes) {
+    return { jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Request exceeds 16 KiB.' } };
+  }
+  return dispatch(store, request);
 }
 
 // Bind the host session once. A tool call cannot supply a different checkout.
@@ -139,18 +153,8 @@ async function stdio(workspace?: string) {
   const store = git.status === 0 ? await storeFor(git.stdout.replace(/\n$/, '')) : null;
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of lines) {
-    let request;
-    try {
-      request = JSON.parse(line);
-    } catch {
-      console.log(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
-      continue;
-    }
-    if (request?.jsonrpc !== '2.0' || request.id === undefined) continue;
-    const response = Buffer.byteLength(line) > maxBytes
-      ? { jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Request exceeds 16 KiB.' } }
-      : await dispatch(store, request);
-    console.log(JSON.stringify(response));
+    const response = await handleLine(store, line);
+    if (response) console.log(JSON.stringify(response));
   }
 }
 
