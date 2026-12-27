@@ -95,10 +95,9 @@ function registerComments(context: ExtensionContext, vscode: typeof import('vsco
     const root = repo.rootUri.fsPath;
     if (repo.rootUri.scheme !== 'file' || stores.has(root)) return;
     const pending = targets.get(root).then(async store => {
-      const list = await store.list();
+      const list = (await store.list()).filter(record => !record.resolved);
       if (stores.get(root) !== pending) return;
       for (const record of list) {
-        if (record.resolved) continue;
         const file = vscode.Uri.file(join(root, record.file));
         const uri = store.target ? tipUri(git, file, store.target) : file;
         const range = new vscode.Range(record.start - 1, 0, record.end - 1, 0);
@@ -106,7 +105,7 @@ function registerComments(context: ExtensionContext, vscode: typeof import('vsco
         display(thread, record);
         thread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
       }
-      if (list.some(record => !record.resolved)) {
+      if (list.length) {
         watchResolutions(root, store);
         changed.fire();
       }
