@@ -84,8 +84,9 @@ async function openDiff(root: string, files: Files, scope: string, node: FileNod
   const deletion = node?.badge === 'D' ? node : undefined;
   const diff = buildDiff(root, files, scope, git, vscode, deletion);
   if (!diff.resources.length) return;
-  const reveal: { modifiedUri: Uri; range?: ReturnType<typeof editorRange> } | undefined = node && !deletion ? { modifiedUri: modifiedUri(node, git) } : undefined;
-  if (range && reveal) reveal.range = editorRange(range);
+  const reveal: { modifiedUri: Uri; range?: ReturnType<typeof editorRange> } | undefined = node && !deletion
+    ? { modifiedUri: modifiedUri(node, git), ...(range ? { range: editorRange(range) } : {}) }
+    : undefined;
   let result;
   try {
     result = await vscode.commands.executeCommand('_workbench.openMultiDiffEditor', { ...diff, reveal });

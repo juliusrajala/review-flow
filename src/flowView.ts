@@ -236,10 +236,11 @@ function registerFlowView(context: ExtensionContext, vscode: typeof import('vsco
       try {
         const target = await targetFor(row);
         if (target.original) throw Error('Comment on the modified side of the comparison.');
-        return await comments.addFlow({ uri: target.uri, root: row.root, flow: { ...flowContext(row), range: {
+        const range = {
           start: target.range.start.line + 1,
           end: target.range.end.line + 1
-        } }, text });
+        };
+        return await comments.addFlow({ uri: target.uri, root: row.root, flow: { ...flowContext(row), range }, text });
       } catch (error) {
         if (attempt === 1) throw error;
         text = await vscode.window.showInputBox({
