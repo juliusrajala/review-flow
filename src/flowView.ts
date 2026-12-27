@@ -211,10 +211,11 @@ function registerFlowView(context: ExtensionContext, vscode: typeof import('vsco
     const stale = staleStates();
     if (!stale.length) throw Error('No stale Review Flow report.');
     if (stale.length === 1) return stale[0];
-    const picked = await vscode.window.showQuickPick(stale.map(([path, current]) => ({
-      label: basename(path), description: labelFor(current.snapshot.target), detail: path, root: path
-    })), { title: 'Select the stale Review Flow report to clear' });
-    return picked && stale.find(([path]) => path === picked.root);
+    const picked = await vscode.window.showQuickPick(stale.map(entry => {
+      const [path, current] = entry;
+      return { label: basename(path), description: labelFor(current.snapshot.target), detail: path, root: path, entry };
+    }), { title: 'Select the stale Review Flow report to clear' });
+    return picked?.entry;
   }
 
   async function clear() {
