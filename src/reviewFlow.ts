@@ -134,13 +134,20 @@ function buildFlowTree(report: FlowReport | null, snapshot: FlowSnapshot, conten
 }
 
 function flowContext(node: Call) {
+  const revised = node.tip ? 'revision' : 'working';
+  const sides = {
+    removed: 'original',
+    context: node.tip ? 'revision' : 'source',
+    added: revised,
+    modified: revised
+  } as const;
   return {
     title: node.flowTitle,
     callPath: node.path.slice(1).join(' → '),
     symbol: node.symbol,
     file: node.file,
     range: { start: node.line, end: node.endLine ?? node.line },
-    side: node.change === 'removed' ? 'original' : node.tip ? 'revision' : node.change === 'context' ? 'source' : 'working'
+    side: sides[node.change]
   };
 }
 

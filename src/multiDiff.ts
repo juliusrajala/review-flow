@@ -13,6 +13,7 @@ import { functionName } from './reviewFlow.ts';
 
 type VSCode = typeof import('vscode');
 type Files = Map<string, FileNode>;
+const untrackedBadges = new Set(['U', 'A']);
 interface Diff {
   title: string;
   resources: ReturnType<typeof resource>[];
@@ -31,7 +32,7 @@ function modifiedUri(node: FileNode, git: Git) {
 
 function resource(node: FileNode, git: Git): { originalUri?: Uri; modifiedUri?: Uri } {
   const { uri, originalUri } = node.change;
-  if (node.badge === 'U' || node.badge === 'A') return { modifiedUri: modifiedUri(node, git) };
+  if (untrackedBadges.has(node.badge)) return { modifiedUri: modifiedUri(node, git) };
   const original = git.toGitUri(originalUri ?? uri, node.head!);
   if (node.badge === 'D') return { originalUri: original };
   return { originalUri: original, modifiedUri: modifiedUri(node, git) };
@@ -173,7 +174,7 @@ interface FlowTarget {
 
 function removedUri({ snapshot, change, git }: FlowTarget) {
   const head = snapshot.head ?? null;
-  if (!change || ['A', 'U'].includes(change.badge)) throw Error('The removed flow target has no original revision.');
+  if (!change || untrackedBadges.has(change.badge)) throw Error('The removed flow target has no original revision.');
   if (!head) throw Error('No reviewed HEAD is available for removed lines.');
   return git.toGitUri(change.change.originalUri ?? change.change.uri, head);
 }
