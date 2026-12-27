@@ -85,12 +85,13 @@ async function callThread(store: Store, name: string | undefined, args: Record<s
   if (Object.keys(args).length !== 1 || typeof args.id !== 'string') return content('Expected one thread ID.', true);
   if (name === 'review_show') {
     const thread = await store.get(args.id);
-    return thread && !thread.resolved ? content(thread) : content('Open thread not found.', true);
+    if (!thread || thread.resolved) return content('Open thread not found.', true);
+    return content(thread);
   }
   if (name === 'review_resolve') {
-    return await store.resolve(args.id)
-      ? content({ id: args.id, resolved: true })
-      : content('Thread not found.', true);
+    const resolved = await store.resolve(args.id);
+    if (!resolved) return content('Thread not found.', true);
+    return content({ id: args.id, resolved: true });
   }
   return content('Unknown review tool.', true);
 }
