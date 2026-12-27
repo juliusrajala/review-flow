@@ -9,7 +9,7 @@
   },
   "boundaries": {
     "zones": [
-      { "name": "extension", "patterns": ["src/comments.ts", "src/contracts.ts", "src/extension.ts", "src/flowView.ts", "src/git.ts", "src/icons.ts", "src/multiDiff.ts", "src/review.ts", "src/reviewFlow.ts", "src/snapshots.ts", "src/store.ts", "src/targets.ts"] },
+      { "name": "extension", "patterns": ["src/comments.ts", "src/contracts.ts", "src/errors.ts", "src/extension.ts", "src/flowView.ts", "src/git.ts", "src/icons.ts", "src/multiDiff.ts", "src/review.ts", "src/reviewFlow.ts", "src/snapshots.ts", "src/store.ts", "src/targets.ts"] },
       { "name": "webview", "patterns": ["media/**"] },
       { "name": "tools", "patterns": ["cli.js", "reviewServer.js", "scripts/**/*.js", "src/cli.ts", "src/reviewServer.ts"] },
       { "name": "tests", "patterns": ["tests/**/*.js"] }

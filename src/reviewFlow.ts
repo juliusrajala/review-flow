@@ -1,5 +1,4 @@
 import { isAbsolute, win32 } from 'node:path';
-import type { Snapshot } from './snapshots.ts';
 
 interface FlowNode {
   symbol: string;
@@ -109,7 +108,13 @@ function validateReport(input: unknown): FlowReport {
 }
 
 // UI: match agent claims to the current Git snapshot, not the other way around.
-function buildFlowTree(report: FlowReport | null, snapshot: Snapshot, contentStale = false) {
+interface FlowSnapshot {
+  rootPath: string;
+  head: string | null;
+  target?: { tip: string } | null;
+}
+
+function buildFlowTree(report: FlowReport | null, snapshot: FlowSnapshot, contentStale = false) {
   const head = snapshot?.head ?? null;
   const baseStale = !!report && (contentStale || report.base !== head || report.tip !== snapshot.target?.tip);
   const calls = new Set<Call>();

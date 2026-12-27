@@ -1,8 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import type { Checkout, Store } from './store.ts';
 import manifest from '../package.json' with { type: 'json' };
-import { storeFor } from './store.ts';
+import { storeFor, type Checkout, type Store } from './store.ts';
 
 interface ToolCall { name?: string; arguments?: Record<string, unknown> }
 interface Request { jsonrpc: '2.0'; method: string; params?: ToolCall; id: string | number | null }

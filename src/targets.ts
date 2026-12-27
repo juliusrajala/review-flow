@@ -4,6 +4,7 @@ import type { ExtensionContext, QuickPickItem, Uri } from 'vscode';
 import type { Git, Ref, Repository } from './git.ts';
 import type { Checkout, Store, Target } from './store.ts';
 import { storeFor } from './store.ts';
+import { errorMessage } from './errors.ts';
 
 interface State {
   version: number;
@@ -74,7 +75,7 @@ async function pickTarget(vscode: typeof import('vscode'), repo: Repository, cur
 function registerTargets(context: ExtensionContext, vscode: typeof import('vscode'), git: Git) {
   const states = new Map<string, State>();
   const changed = new vscode.EventEmitter<Repository>();
-  const report = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error)));
+  const report = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + errorMessage(error));
 
   function open(repo: Repository) {
     const root = repo.rootUri.fsPath;

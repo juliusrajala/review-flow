@@ -1,12 +1,13 @@
 import type { FSWatcher } from 'node:fs';
+
 import { randomUUID } from 'node:crypto';
 import { join, relative } from 'node:path';
 import type { CommentReply, CommentThread, ExtensionContext, Range, TextDocument, Uri } from 'vscode';
 import type { Git, Repository } from './git.ts';
 import type { ReviewRecord, Store, Target } from './store.ts';
-import type { Targets } from './targets.ts';
 import type { flowContext } from './reviewFlow.ts';
-import { tipUri } from './targets.ts';
+import { tipUri, type Targets } from './targets.ts';
+import { errorMessage } from './errors.ts';
 
 type Flow = ReturnType<typeof flowContext>;
 export type Comments = ReturnType<typeof registerComments>;
@@ -44,7 +45,7 @@ function registerComments(context: ExtensionContext, vscode: typeof import('vsco
   const counts = new Map<string, number>();
   const watchers = new Map<string, FSWatcher>();
   const drafts = new Map<CommentThread, { flow: Flow; text: string }>();
-  const report = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error)));
+  const report = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + errorMessage(error));
 
   function location(uri: Uri) {
     if (!['file', 'git'].includes(uri.scheme)) return;
@@ -130,15 +131,16 @@ function registerComments(context: ExtensionContext, vscode: typeof import('vsco
     provideCommentingRanges(doc) {
       const place = location(doc.uri);
       if (!place) return;
+      const range = new vscode.Range(0, 0, doc.lineCount - 1, 0);
       if (place.target) {
         // Only our comparison editors carry a matching target fragment.
         // Keep the gutter available when both sidebar views are hidden.
-        return [new vscode.Range(0, 0, doc.lineCount - 1, 0)];
+        return [range];
       }
       const state = place.repo.state;
       const changed = [state.workingTreeChanges, state.indexChanges, state.untrackedChanges]
         .some(group => group.some(change => change.uri.fsPath === doc.uri.fsPath));
-      if (changed) return [new vscode.Range(0, 0, doc.lineCount - 1, 0)];
+      if (changed) return [range];
     }
   };
 
@@ -196,7 +198,7 @@ function registerComments(context: ExtensionContext, vscode: typeof import('vsco
       thread.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
       thread.contextValue = 'localDraft';
       drafts.set(thread, { flow, text });
-      throw Error('Comment not saved. Your draft is still open. Use Post Local Comment to retry. ' + (error instanceof Error ? error.message : String(error)));
+      throw Error('Comment not saved. Your draft is still open. Use Post Local Comment to retry. ' + errorMessage(error));
     }
   }
 

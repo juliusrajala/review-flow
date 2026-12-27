@@ -1,11 +1,9 @@
-import type { FSWatcher } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
-import { watch } from 'node:fs';
+import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, isAbsolute } from 'node:path';
-import type { FlowReport, flowContext } from './reviewFlow.ts';
-import { validateReport } from './reviewFlow.ts';
+import { validateReport, type FlowReport, type flowContext } from './reviewFlow.ts';
 
 export interface Target {
   kind: 'branch' | 'commits';

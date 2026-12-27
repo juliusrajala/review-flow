@@ -7,6 +7,7 @@ import type { Comments } from './comments.ts';
 import { labelFor } from './targets.ts';
 import { buildFlowTree, flowContext, functionName } from './reviewFlow.ts';
 import { openFlowNode, resolveFlowTarget } from './multiDiff.ts';
+import { errorMessage } from './errors.ts';
 
 type Row = Call | {
   id: string;
@@ -75,7 +76,7 @@ function registerFlowView(context: ExtensionContext, vscode: typeof import('vsco
   const fingerprintBaselines = new Map<string, Map<string, string | null>>();
   let unsubscribe: (() => void) | undefined;
   let navigation = 0;
-  const reportError = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error)));
+  const reportError = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + errorMessage(error));
 
   function staleStates() {
     return [...states].filter(([, state]) => state.flows.some(flow => flow.stale));
@@ -171,7 +172,7 @@ function registerFlowView(context: ExtensionContext, vscode: typeof import('vsco
   }
 
   function setWarning(row: Call, error: unknown) {
-    row.validationError = error instanceof Error ? error.message : String(error);
+    row.validationError = errorMessage(error);
     changed.fire();
   }
 
@@ -266,7 +267,7 @@ function registerFlowView(context: ExtensionContext, vscode: typeof import('vsco
   };
   const tree = vscode.window.createTreeView('local.reviewFlow', { treeDataProvider: provider, showCollapseAll: true });
   const command = (name: string, action: (row: Call) => Promise<unknown>) => vscode.commands.registerCommand(name, async row => {
-    try { await action(row); } catch (error) { vscode.window.showWarningMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error))); }
+    try { await action(row); } catch (error) { vscode.window.showWarningMessage('Review Flow: ' + errorMessage(error)); }
   });
   context.subscriptions.push(tree, tree.onDidChangeVisibility(visibility), { dispose: stop }, changed,
     command('reviewFlow.open', open),
