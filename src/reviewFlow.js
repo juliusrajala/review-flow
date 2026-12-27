@@ -91,9 +91,9 @@ function validateReport(input) {
 }
 
 // UI: match agent claims to the current Git snapshot, not the other way around.
-function buildFlowTree(report, snapshot) {
+function buildFlowTree(report, snapshot, contentStale = false) {
   const head = snapshot?.head ?? null;
-  const baseStale = !!report && (report.base !== head || report.tip !== snapshot.target?.tip);
+  const baseStale = !!report && (contentStale || report.base !== head || report.tip !== snapshot.target?.tip);
   const calls = new Set();
   const prefix = snapshot.rootPath + ':' + (snapshot.target ? head + ':' + snapshot.target.tip + ':' : '');
   function convert(node, path, occurrence) {
@@ -104,7 +104,7 @@ function buildFlowTree(report, snapshot) {
     return item;
   }
   const flows = (report?.flows ?? []).map((flow, flowIndex) => ({
-    id: prefix + flowIndex, title: flow.title, stale: baseStale,
+    id: prefix + flowIndex, root: snapshot.rootPath, title: flow.title, stale: baseStale,
     children: flow.nodes.map((node, nodeIndex) => convert(node, [flow.title], [flowIndex, nodeIndex]))
   }));
   return { flows, calls, stale: baseStale };

@@ -53,6 +53,21 @@ test('one comparison covers all tracked files and nested totals', async () => {
   assert.deepEqual([root.added, root.removed], [8, 7]);
 });
 
+test('working tree fingerprints change when file content changes', async t => {
+  const path = await mkdtemp(join(tmpdir(), 'review-fingerprint-'));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const file = join(path, 'a.js');
+  await writeFile(file, 'one\n');
+  const repo = repository(path);
+  repo.diffBetweenWithStats2 = async () => [{ uri: { fsPath: file }, status: 5, insertions: 1, deletions: 0 }];
+  const first = await review(repo, new AbortController().signal);
+  const firstHash = first.children.get('a.js').fingerprint;
+  assert.match(firstHash, /^[a-f0-9]{64}$/);
+  await writeFile(file, 'one\ntwo\n');
+  const second = await review(repo, new AbortController().signal);
+  assert.notEqual(second.children.get('a.js').fingerprint, firstHash);
+});
+
 test('count new text once; skip links, binaries, missing and large files', async t => {
   const path = await mkdtemp(join(tmpdir(), 'review-'));
   t.after(() => rm(path, { recursive: true, force: true }));
@@ -98,6 +113,120 @@ test('both views share one comparison and release it after the last unsubscribe'
   flow();
   assert.equal(active, 0);
   assert.equal(snapshots.entries.size, 0);
+});
+
+test('manual refresh updates Git status and keeps a click during a scan', async t => {
+  const repo = repository();
+  let statusCalls = 0;
+  repo.status = async () => { statusCalls++; };
+  repo.state.onDidChange = () => ({ dispose() {} });
+  const first = Promise.withResolvers();
+  const roots = [
+    { name: 'first', children: new Map() },
+    { name: 'second', children: new Map() },
+    { name: 'third', children: new Map() }
+  ];
+  let calls = 0;
+  const snapshots = require('../src/snapshots').createSnapshots({
+    repositories: [repo], onDidOpenRepository: () => ({ dispose() {} }), onDidCloseRepository: () => ({ dispose() {} })
+  }, async () => {
+    calls++;
+    if (calls === 1) return first.promise;
+    return roots[calls - 2];
+  });
+  t.after(() => snapshots.dispose());
+  const stop = snapshots.subscribe(() => {});
+  await new Promise(setImmediate);
+  assert.equal(calls, 1);
+  const manual = snapshots.refresh();
+  assert.equal(calls, 1);
+  first.resolve(roots[0]);
+  await manual;
+  assert.equal(calls, 2);
+  assert.equal(statusCalls, 1);
+  assert.equal(snapshots.entries.get('/repo').root, roots[0]);
+  await snapshots.refresh();
+  assert.equal(calls, 3);
+  assert.equal(statusCalls, 2);
+  assert.equal(snapshots.entries.get('/repo').root, roots[1]);
+  stop();
+  await snapshots.refresh();
+  assert.equal(calls, 3);
+});
+
+test('manual refresh retains a Git event raised by the status request', async t => {
+  const repo = repository();
+  let change;
+  repo.state.onDidChange = fn => { change = fn; return { dispose() {} }; };
+  repo.status = async () => change();
+  let calls = 0;
+  const snapshots = require('../src/snapshots').createSnapshots({
+    repositories: [repo], onDidOpenRepository: () => ({ dispose() {} }), onDidCloseRepository: () => ({ dispose() {} })
+  }, async () => {
+    calls++;
+    return { name: String(calls), children: new Map() };
+  });
+  t.after(() => snapshots.dispose());
+  const stop = snapshots.subscribe(() => {});
+  await new Promise(setImmediate);
+  assert.equal(calls, 1);
+  await snapshots.refresh();
+  assert.equal(calls, 3);
+  assert.equal(snapshots.entries.get('/repo').root.name, '3');
+  stop();
+});
+
+test('refresh changes command awaits snapshots and reports failures', async t => {
+  let command, error;
+  const disposable = { dispose() {} };
+  const vscode = {
+    commands: { registerCommand(name, fn) { assert.equal(name, 'reviewFlow.refreshChanges'); command = fn; return disposable; } },
+    window: { showErrorMessage(message) { error = message; } }
+  };
+  let refreshed = false;
+  const registration = require('../src/extension').refreshCommand(vscode, {
+    refresh: async () => { refreshed = true; }
+  });
+  assert.equal(registration, disposable);
+  await command();
+  assert.equal(refreshed, true);
+  require('../src/extension').refreshCommand(vscode, { refresh: async () => { throw Error('Unavailable'); } });
+  await command();
+  assert.equal(error, 'Review Flow: Unavailable');
+});
+
+test('collapse command uses the resolved Review Changes view', async t => {
+  const disposable = { dispose() {} };
+  let receive, visibility, dispose, message;
+  const view = {
+    visible: true,
+    onDidChangeVisibility(fn) { visibility = fn; return disposable; },
+    onDidDispose(fn) { dispose = fn; return disposable; },
+    webview: {
+      onDidReceiveMessage(fn) { receive = fn; return disposable; },
+      postMessage(value) { message = value; }
+    }
+  };
+  const git = { repositories: [], onDidOpenRepository: () => disposable, onDidCloseRepository: () => disposable };
+  const vscode = {
+    workspace: {
+      getConfiguration: () => ({ get: () => false }),
+      onDidChangeConfiguration: () => disposable
+    },
+    window: { onDidChangeActiveTextEditor: () => disposable },
+    commands: { registerCommand() { return disposable; } }
+  };
+  const changes = require('../src/extension').register(view, git, vscode);
+  changes.collapseAll();
+  assert.deepEqual(message, { type: 'collapseAll' });
+  message = undefined;
+  view.visible = false;
+  changes.collapseAll();
+  assert.equal(message, undefined);
+  view.visible = true;
+  visibility();
+  receive({ type: 'ready' });
+  dispose();
 });
 
 test('hidden view does not scan; bursts merge; hiding drops pending work', async t => {
@@ -147,12 +276,15 @@ test('hidden view does not scan; bursts merge; hiding drops pending work', async
     window: {
       activeTextEditor: editor('/repo/src/a'),
       onDidChangeActiveTextEditor(fn) { follow = fn; return disposable; }
-    }
+    },
+    commands: { registerCommand() { return disposable; } }
   });
   assert.equal(scans, 0);
   view.visible = true;
   visibility();
   receive({ type: 'ready' });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
   await new Promise(setImmediate);
   assert.equal(indicators, false);
   showFolders = true;

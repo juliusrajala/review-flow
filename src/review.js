@@ -1,6 +1,7 @@
 const { relative, basename } = require('node:path');
-const { open } = require('node:fs/promises');
+const { open, readFile } = require('node:fs/promises');
 const { constants } = require('node:fs');
+const { createHash } = require('node:crypto');
 
 // Status values from the VS Code Git extension.
 const status = { 1: 'A', 3: 'R', 5: 'M', 6: 'D', 7: 'U' };
@@ -24,6 +25,15 @@ async function countNewFile(path, budget) {
     return undefined;
   } finally {
     await file?.close();
+  }
+}
+
+async function fingerprint(path) {
+  try {
+    return createHash('sha256').update(await readFile(path)).digest('hex');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    return 'unavailable';
   }
 }
 
@@ -65,7 +75,8 @@ async function review(repo, signal, target) {
     seen.add(path);
     insert(root, relative(base, path), {
       change, head, target, badge: status[change.status] ?? 'M',
-      added: change.insertions, removed: change.deletions
+      added: change.insertions, removed: change.deletions,
+      ...(!target && change.status !== 6 ? { fingerprint: await fingerprint(path) } : {})
     });
   }
   if (target) return root;

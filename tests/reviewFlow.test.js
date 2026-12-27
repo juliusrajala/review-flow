@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdir, mkdtemp, readFile, rm, writeFile, symlink } = require('node:fs/promises');
+const { randomUUID } = require('node:crypto');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { validateReport, buildFlowTree, flowContext } = require('../src/reviewFlow');
@@ -143,6 +144,33 @@ test('navigation rejects escapes and stale ranges and reveals a safe range', asy
   assert.equal(removed[1].scheme, 'git');
   assert.equal(removed[1].head, 'abc');
   assert.equal(removed[2].selection.start.line, 0);
+});
+
+test('clear flow removes only the active report and notifies watchers', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'clear-flow-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const checkout = join(dir, 'repo');
+  await mkdir(checkout);
+  const store = await storeFor(checkout, join(dir, 'private'));
+  const target = { kind: 'commits', base: '1'.repeat(40), tip: '2'.repeat(40), label: 'main → topic' };
+  await store.saveFlow(report());
+  const comment = { id: randomUUID(), file: 'reviewServer.js', messages: ['Keep this'] };
+  await store.save(comment);
+  await store.select(target);
+  const pinned = await store.active();
+  await pinned.saveFlow({ ...report(), base: target.base, tip: target.tip });
+  const updates = [];
+  const watcher = pinned.onFlowChange(value => updates.push(value), error => { throw error; });
+  t.after(() => watcher.close());
+  await watcher.ready;
+  assert.equal(await pinned.clearFlow(), true);
+  assert.equal(await pinned.clearFlow(), false);
+  assert.equal(await pinned.loadFlow(), null);
+  assert.equal((await store.loadFlow()).flows[0].title, 'Resolve');
+  assert.deepEqual((await store.list()).map(record => record.id), [comment.id]);
+  assert.deepEqual(await pinned.list(), []);
+  for (let i = 0; i < 20 && updates.at(-1) !== null; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(updates.at(-1), null);
 });
 
 test('atomic flow storage isolates checkouts and retains the prior report on failure', async t => {

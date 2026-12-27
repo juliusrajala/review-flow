@@ -33,6 +33,7 @@ function registerComments(context, vscode, git, targets) {
   const stores = new Map();
   const counts = new Map();
   const watchers = new Map();
+  const drafts = new Map();
   const report = error => vscode.window.showErrorMessage('Review Flow: ' + error.message);
 
   function location(uri) {
@@ -132,6 +133,12 @@ function registerComments(context, vscode, git, targets) {
   };
 
   async function submit({ thread, text }, flow) {
+    const draft = drafts.get(thread);
+    if (draft) {
+      flow = draft.flow;
+      text = draft.text;
+      drafts.delete(thread);
+    }
     if (!text.trim()) return;
     const place = location(thread.uri);
     if (!place) throw Error('Open the selected review target before commenting.');
@@ -144,7 +151,12 @@ function registerComments(context, vscode, git, targets) {
       ? { ...previous, messages: [...previous.messages, text] }
       : capture(await vscode.workspace.openTextDocument(thread.uri), thread.range, repo, text, flow, target);
     if (stores.get(root) !== pending) throw Error('The review target changed.');
-    await store.save(record);
+    try {
+      await store.save(record);
+    } catch (error) {
+      if (draft) drafts.set(thread, draft);
+      throw error;
+    }
     if (stores.get(root) !== pending) return;
     display(thread, record);
     watchResolutions(repo.rootUri.fsPath, store);
@@ -163,8 +175,12 @@ function registerComments(context, vscode, git, targets) {
       await submit({ thread, text }, flow);
       return thread;
     } catch (error) {
-      thread.dispose();
-      throw error;
+      // Keep the draft visible so a failed save does not silently lose text.
+      thread.comments = [{ body: text, author: { name: 'You' }, mode: vscode.CommentMode.Editing }];
+      thread.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
+      thread.contextValue = 'localDraft';
+      drafts.set(thread, { flow, text });
+      throw Error('Comment not saved. Your draft is still open. Use Post Local Comment to retry. ' + error.message);
     }
   }
 
@@ -183,6 +199,7 @@ function registerComments(context, vscode, git, targets) {
       stores.clear();
       for (const watcher of watchers.values()) watcher.close();
       watchers.clear();
+      drafts.clear();
     } });
   context.subscriptions.push(targets.onChange(repo => {
     close(repo);

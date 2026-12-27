@@ -40,7 +40,7 @@ extension.activate()
     + comment action → flowContext() → existing thread store
 ```
 
-The native tree shows function names first. Hover for the purpose and full location. Both views share Git snapshots and the repository diff. Only a new report or a change to HEAD or Git error status requires a new call tree. Opening a call checks the working file or the relevant pinned Git revision. A stale report stays visible but disables navigation and comments.
+The native tree shows function names first. Hover for the purpose and full location. Both views share Git snapshots and the repository diff. Only a new report or a change to HEAD or Git error status requires a new call tree. Opening a call checks the working file or the relevant pinned Git revision. A stale report stays visible but disables navigation and comments. The **Review Flow** header shows **Refresh Flow** while any report is stale. It clears the stale report so an agent can publish a new one. It removes only the active `flow.snapshot`. The file watcher updates every open view. Comments and other review targets remain unchanged. A failed open or comment validation marks the affected call with a warning icon and **Invalid**. Its tooltip shows the error. A successful retry or a new report clears the warning.
 
 Flow comments use the local thread store. Both `review_list` and `review_show` include the flow title and call path. The extension never inserts comments into code.
 

@@ -16,13 +16,25 @@ function serialize(node, id, icons, root = true) {
   return row;
 }
 
+function refreshCommand(vscode, snapshots) {
+  return vscode.commands.registerCommand('reviewFlow.refreshChanges', async () => {
+    try {
+      await snapshots.refresh();
+    } catch (error) {
+      vscode.window.showErrorMessage('Review Flow: ' + (error.message ?? error));
+    }
+  });
+}
+
 function activate(context) {
   const vscode = require('vscode');
   const git = vscode.extensions.getExtension('vscode.git').exports.getAPI(1);
   const targets = registerTargets(context, vscode, git);
   const snapshots = createSnapshots(git, undefined, targets);
   const comments = require('./comments').registerComments(context, vscode, git, targets);
-  context.subscriptions.push(snapshots);
+  let collapseChanges;
+  context.subscriptions.push(snapshots, refreshCommand(vscode, snapshots),
+    vscode.commands.registerCommand('reviewFlow.collapseAll', () => collapseChanges?.()));
   registerFlowView(context, vscode, git, snapshots, comments);
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('local.reviewChanges', {
@@ -35,14 +47,14 @@ function activate(context) {
         console.warn('Review Flow: icon theme unavailable', error);
       });
       if (token.isCancellationRequested) return;
-      register(view, git, vscode, icons, comments, snapshots);
+      const changes = register(view, git, vscode, icons, comments, snapshots);
+      collapseChanges = changes.collapseAll;
       web.html = `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${web.cspSource}; img-src ${web.cspSource}; script-src 'nonce-${nonce}'">
 <link rel="stylesheet" href="${asset('tree.css')}">
 </head><body>
-<div id="targets"></div>
 <div id="message" role="status"></div>
 <div id="tree" role="tree" aria-label="Review Changes"></div>
 <script nonce="${nonce}" src="${asset('tree.js')}"></script>
@@ -129,8 +141,6 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
       lastActive = undefined;
       if (unsubscribe) render();
       else visibility();
-    } else if (message?.type === 'target' && view.visible && entries.has(message.root)) {
-      return vscode.commands.executeCommand('reviewFlow.selectTarget', message.root);
     } else if (message?.type === 'open' && view.visible) {
       const target = entries.get(message.root)?.target;
       if (message.tip !== target?.tip || message.base !== target?.base) return;
@@ -149,6 +159,9 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
     if (!sharedSnapshots) snapshots.dispose();
     for (const listener of listeners) listener.dispose();
   });
+  return { collapseAll: () => {
+    if (view.visible) view.webview.postMessage({ type: 'collapseAll' });
+  } };
 }
 
-module.exports = { activate, register, serialize };
+module.exports = { activate, register, refreshCommand, serialize };

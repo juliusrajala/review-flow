@@ -103,3 +103,65 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   await symlink(root, alias);
   await assert.rejects(storeFor(root, join(alias, 'private')), /outside/);
 });
+
+test('failed flow comment saves preserve the editing draft', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'failed-comment-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = join(home, 'checkout');
+  await mkdir(root);
+  const uri = { fsPath: join(root, 'a.js'), scheme: 'file' };
+  await writeFile(uri.fsPath, 'one\ntwo\n');
+  const repo = { rootUri: { fsPath: root, scheme: 'file' }, state: { HEAD: { name: 'main', commit: 'abc' } } };
+  const git = { repositories: [repo], getRepository: () => repo, onDidOpenRepository() {}, onDidCloseRepository() {} };
+  let thread;
+  const commands = {};
+  const controller = {
+    createCommentThread(uri, range) {
+      thread = { uri, range, dispose() { this.disposed = true; } };
+      return thread;
+    }
+  };
+  const vscode = {
+    comments: { createCommentController: () => controller },
+    commands: { registerCommand(name, fn) { commands[name] = fn; return { dispose() {} }; } },
+    workspace: { openTextDocument: async () => ({ uri, lineCount: 2, isDirty: false, lineAt: i => ({ text: ['one', 'two'][i] }) }) },
+    window: { showErrorMessage() {} },
+    CommentThreadState: { Unresolved: 0 }, CommentMode: { Editing: 0, Preview: 1 },
+    CommentThreadCollapsibleState: { Collapsed: 0, Expanded: 1 },
+    EventEmitter: class { fire() {} }, Uri: { file: fsPath => ({ fsPath, scheme: 'file' }) },
+    Range: class { constructor(start, column, end) { this.start = { line: start }; this.end = { line: end }; } }
+  };
+  const subscriptions = [];
+  t.after(() => subscriptions.forEach(item => item?.dispose?.()));
+  let fail = true;
+  const saved = [];
+  const comments = registerComments({ subscriptions }, vscode, git, {
+    get: async () => ({
+      target: null,
+      list: async () => saved,
+      save: async record => {
+        if (fail) throw Error('Disk full');
+        saved.push(record);
+      },
+      onResolved: () => ({ close() {} })
+    }),
+    current: () => undefined,
+    onChange: () => ({ dispose() {} })
+  });
+  await assert.rejects(comments.addFlow({
+    uri, root,
+    flow: { title: 'Flow', callPath: 'a.js:call()', symbol: 'a.js:call()', range: { start: 1, end: 1 }, side: 'working' },
+    text: 'Keep this text'
+  }), /Comment not saved.*Disk full/);
+  assert.equal(thread.disposed, undefined);
+  assert.equal(thread.collapsibleState, vscode.CommentThreadCollapsibleState.Expanded);
+  assert.equal(thread.comments[0].body, 'Keep this text');
+  assert.equal(thread.comments[0].mode, vscode.CommentMode.Editing);
+  assert.equal(thread.contextValue, 'localDraft');
+  fail = false;
+  await commands['reviewFlow.submit']({ thread, text: '' });
+  assert.equal(saved.length, 1);
+  assert.deepEqual(saved[0].messages, ['Keep this text']);
+  assert.equal(thread.contextValue, 'localOpen');
+  assert.equal(thread.comments[0].mode, vscode.CommentMode.Preview);
+});

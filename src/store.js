@@ -199,6 +199,24 @@ function recordsAt(root, dir, selection) {
     }
   }
 
+  async function clearFlow() {
+    let target;
+    try {
+      target = await realpath(dir);
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+    if (target !== dir) throw Error('Unsafe review directory.');
+    try {
+      await rm(join(target, 'flow.snapshot'));
+      return true;
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
   function onFlowChange(notify, report) {
     let closed = false;
     let watcher;
@@ -225,7 +243,7 @@ function recordsAt(root, dir, selection) {
     return { ready, close() { closed = true; watcher?.close(); watcher = undefined; } };
   }
 
-  return { target: selection, list, get, save, resolve, onResolved, saveFlow, loadFlow, onFlowChange };
+  return { target: selection, list, get, save, resolve, onResolved, saveFlow, loadFlow, clearFlow, onFlowChange };
 }
 
 module.exports = { storeFor };

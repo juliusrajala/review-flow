@@ -149,21 +149,15 @@ function followFile(id) {
 }
 
 window.addEventListener('message', ({ data }) => {
+  if (data?.type === 'collapseAll') {
+    for (const root of roots) toggled.add(root.id);
+    draw(false);
+    return;
+  }
   if (typeof data?.activeFile === 'string') return followFile(data.activeFile);
   if (!Array.isArray(data?.roots)) return;
   roots = data.roots;
-  if (data.targets && JSON.stringify(targets) !== JSON.stringify(data.targets)) {
-    targets = data.targets;
-    const buttons = targets.map(({ root, name, label, base, tip }) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = (targets.length > 1 ? (name ?? root) + ': ' : '') + label;
-      button.title = ['Select Review Target', root, base, tip].filter(Boolean).join('\n');
-      button.onclick = () => host.postMessage({ type: 'target', root });
-      return button;
-    });
-    document.querySelector('#targets').replaceChildren(...buttons);
-  }
+  if (data.targets) targets = data.targets;
   tree.classList.toggle('show-folder-indicators', data.showFolderIndicators === true);
   message.textContent = data.error ? 'Could not load all changes.' : roots.length ? '' : 'No changes.';
   draw();

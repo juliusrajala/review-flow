@@ -30,7 +30,7 @@
         "reviewFlow.showFolderIndicators": {
           "type": "boolean",
           "default": false,
-          "description": "Show change and comment counts on expanded folders and repositories too. Collapsed rows always show totals."
+          "description": "Keep change and comment counts visible on expanded folders and repositories. Collapsed rows, hover, and keyboard focus always show totals."
         },
         "reviewFlow.submitOnEnter": {
           "type": "boolean",
@@ -54,6 +54,9 @@
     ],
     "commands": [
       { "command": "reviewFlow.selectTarget", "title": "Review Flow: Select Review Target", "icon": "$(git-compare)" },
+      { "command": "reviewFlow.collapseAll", "title": "Review Flow: Collapse All Changes", "icon": "$(collapse-all)" },
+      { "command": "reviewFlow.refreshChanges", "title": "Review Flow: Refresh Changes", "icon": "$(refresh)" },
+      { "command": "reviewFlow.refreshFlow", "title": "Review Flow: Refresh Flow", "icon": "$(refresh)" },
       { "command": "reviewFlow.submit", "title": "Post Local Comment" },
       { "command": "reviewFlow.resolve", "title": "Resolve Local Thread", "icon": "$(check)" },
       { "command": "reviewFlow.open", "title": "Open Review Flow Call", "icon": "$(go-to-file)" },
@@ -61,10 +64,13 @@
     ],
     "menus": {
       "view/title": [
-        { "command": "reviewFlow.selectTarget", "when": "view == local.reviewFlow", "group": "navigation" }
+        { "command": "reviewFlow.selectTarget", "when": "view == local.reviewFlow || view == local.reviewChanges", "group": "navigation@1" },
+        { "command": "reviewFlow.refreshChanges", "when": "view == local.reviewChanges", "group": "navigation@2" },
+        { "command": "reviewFlow.refreshFlow", "when": "view == local.reviewFlow && reviewFlow.hasStaleReport", "group": "navigation@2" },
+        { "command": "reviewFlow.collapseAll", "when": "view == local.reviewChanges", "group": "navigation@4" }
       ],
       "comments/commentThread/context": [
-        { "command": "reviewFlow.submit", "when": "commentController == reviewFlow", "group": "inline@1" }
+        { "command": "reviewFlow.submit", "when": "commentController == reviewFlow && (commentThread == localOpen || commentThread == localDraft)", "group": "inline@1" }
       ],
       "comments/commentThread/title": [
         { "command": "reviewFlow.resolve", "when": "commentController == reviewFlow && commentThread == localOpen", "group": "inline@1" }
@@ -74,6 +80,8 @@
         { "command": "reviewFlow.comment", "when": "view == local.reviewFlow && viewItem == flowNode", "group": "inline@2" }
       ],
       "commandPalette": [
+        { "command": "reviewFlow.refreshFlow", "when": "false" },
+        { "command": "reviewFlow.collapseAll", "when": "false" },
         { "command": "reviewFlow.submit", "when": "false" },
         { "command": "reviewFlow.resolve", "when": "false" },
         { "command": "reviewFlow.open", "when": "false" },

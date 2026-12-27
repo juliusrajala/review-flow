@@ -17,7 +17,7 @@ On a managed device, check whether your organization permits local VSIX files. T
 
 ## Choose a review target
 
-Select the button above the file tree, the compare icon in **Review Flow**, or **Review Flow: Select Review Target** in the Command Palette.
+Select the compare icon on either view header, or run **Review Flow: Select Review Target** in the Command Palette.
 
 | Target | Comparison |
 | --- | --- |
@@ -29,11 +29,13 @@ Select the base first, then the revision to review. Choose HEAD, a local or remo
 
 **Example:** Choose **Compare Branches → main → feature** to review committed changes on `feature` while keeping your current edits. Both sides open read-only. The target stays pinned to its commits until you select again. Return to **Working Tree** to review local edits.
 
-Each checkout remembers its target across windows and restarts. The CLI and MCP server follow the same selection. Each ordered pair of commits has its own comments and report. Selecting the same pair restores them. A branch that advances produces a new review when reselected. To reopen the previous review, compare its exact base and tip IDs. Hover over the selector to see both IDs.
+Each checkout remembers its target across windows and restarts. The CLI and MCP server follow the same selection. Each ordered pair of commits has its own comments and report. Selecting the same pair restores them. A branch that advances produces a new review when reselected. To reopen the previous review, compare its exact base and tip IDs. The target picker shows the current comparison.
+
+Both views have **Select Review Target** and **Collapse All** in their headers. **Review Changes** also has **Refresh Changes**. **Review Flow** shows **Refresh Flow** when its generated report is stale. Refresh Changes reloads the Git comparisons. Refresh Flow removes the stale generated report. An agent must publish a new report. Collapse All closes the rows in the current view.
 
 ## Review files
 
-Collapsed folders show totals. Expand a folder to see the counts on its children instead. The speech bubble counts open threads, not replies.
+Collapsed folders show totals. Hover over an expanded folder or focus it with the keyboard to see its totals. Otherwise, expand the folder to see the counts on its children. The speech bubble counts open threads, not replies.
 
 | Action | Mouse | Keyboard |
 | --- | --- | --- |
@@ -42,6 +44,9 @@ Collapsed folders show totals. Expand a folder to see the counts on its children
 | Expand or collapse a folder | Click the folder | Right or Left arrow |
 | Review a folder or repository | Select ⇄ on its row | Shift+Enter |
 | Move between rows | Click a row | Up or Down arrow |
+| Refresh the Git changes | Select ↻ on the **Review Changes** header | Run **Review Flow: Refresh Changes** |
+
+Manual refresh asks VS Code Git for new Working Tree status, then rebuilds the comparison. A pinned branch or commit comparison keeps its selected commits. Select the target again to review a newer branch tip.
 
 The tree follows the active editor. Selecting a deletion puts it first in the diff. Reopen the review after adding files or changing the base commit. For staging, conflicts, and commits, use VS Code’s built-in **Changes** view.
 
@@ -51,7 +56,7 @@ Use the gutter **+** on the modified side of a changed file, including the read-
 
 | VS Code setting | Default | Effect |
 | --- | --- | --- |
-| `reviewFlow.showFolderIndicators` | `false` | Also show totals on expanded folders and repositories. |
+| `reviewFlow.showFolderIndicators` | `false` | Keep totals visible on expanded folders and repositories. |
 | `reviewFlow.submitOnEnter` | `true` | Turn off to use VS Code’s normal comment submission shortcut. |
 
 **Privacy:** Comments, code excerpts and flow reports are plain text under `~/.local/share/review-changes/`, keyed by the checkout’s real path. Excerpts can include unsaved edits. Working Tree reviews keep the original 0.1 storage and remain shared across branch switches. Comparison reviews are separate. Resolved threads stay on disk. A comment saves its original line numbers, not a moving code reference.
@@ -62,7 +67,8 @@ Use the gutter **+** on the modified side of a changed file, including the read-
 
 - `+` means added, `~` modified, and `−` removed. Unmarked calls provide context.
 - Hover for the purpose, path, and lines. Use the comment icon to include the flow title and call path in a comment on the modified side.
-- In Working Tree mode, if `HEAD` changes, ask the agent to publish a new report. When available, VS Code document symbols also help check the reported function and range.
+- If the review changes, the old report stays visible but navigation and comments are disabled. Select **Refresh Flow** on the **Review Flow** header to remove the stale generated report. Comments and the selected comparison remain unchanged. You can also ask the agent to publish a new report.
+- When available, VS Code document symbols also help check the reported function and range.
 
 ## Connect an agent (optional)
 
@@ -126,5 +132,5 @@ Tests use disposable data. Packaging downloads a pinned version of `@vscode/vsce
 
 - `src/` contains the extension, Git snapshots, navigation, and shared storage. `media/` contains the file tree UI.
 - `reviewServer.js` and `cli.js` are the standalone entry points. `tests/` contains the Node test suite.
-- Both views share one Git comparison per checkout per refresh. Pinned comparisons ignore working-tree status events. Git events wait 300 ms to merge bursts. Comparisons stop when both views are hidden. There is no polling.
+- Both views share one Git comparison per checkout per refresh. Pinned comparisons ignore working-tree status events. Git events wait 300 ms to merge bursts. Manual Git refresh is available on the **Review Changes** header. Comparisons stop when both views are hidden. There is no polling.
 - Each refresh checks up to 64 new files per checkout, at most 256 KiB each and 2 MiB total. These limits apply to Working Tree only. Before the first commit, the extension counts new files only.

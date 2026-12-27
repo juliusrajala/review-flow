@@ -26,7 +26,7 @@ function createSnapshots(git, load = review, targets) {
     const path = repo.rootUri.fsPath;
     if (entries.has(path)) return;
     const controller = new AbortController();
-    let timer, listener, running = false, pending = false;
+    let timer, listener, current, requested = false, manual = false, started = false;
     const entry = { rootPath: path, root: undefined, files: undefined, error: undefined, head: null, dispose() {
       controller.abort();
       clearTimeout(timer);
@@ -35,38 +35,62 @@ function createSnapshots(git, load = review, targets) {
     entries.set(path, entry);
     function schedule() {
       clearTimeout(timer);
-      timer = setTimeout(refresh, 300);
-    }
-    async function refresh() {
-      if (running) { pending = true; return; }
-      running = true;
-      try {
-        const head = entry.target?.base ?? repo.state.HEAD?.commit ?? null;
-        const root = await load(repo, controller.signal, entry.target);
-        if (controller.signal.aborted) return;
-        const files = new Map();
-        collect(root, files);
-        entry.root = root;
-        entry.files = files;
-        entry.head = head;
-        entry.error = false;
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        entry.root = undefined;
-        entry.files = undefined;
-        entry.error = true;
-        console.error('Review Flow:', error);
-      } finally {
-        running = false;
+      if (current) {
+        refresh();
+        return;
       }
-      if (controller.signal.aborted) return;
-      notify();
-      if (pending) { pending = false; schedule(); }
+      timer = setTimeout(() => refresh(), 300);
     }
+    function refresh(force = false) {
+      clearTimeout(timer);
+      requested = true;
+      manual ||= force;
+      if (!started) return Promise.resolve();
+      if (current) return current;
+      current = (async () => {
+        // Let current hold the drain promise before user code can fire events.
+        await Promise.resolve();
+        // One drain owns the scan. New events join it instead of starting
+        // a competing scan. Every caller waits for the requested work.
+        while (requested && !controller.signal.aborted) {
+          requested = false;
+          const status = manual && !entry.target;
+          manual = false;
+          try {
+            if (status) {
+              await repo.status();
+              clearTimeout(timer);
+            }
+            if (controller.signal.aborted) return;
+            const head = entry.target?.base ?? repo.state.HEAD?.commit ?? null;
+            const root = await load(repo, controller.signal, entry.target);
+            if (controller.signal.aborted) return;
+            const files = new Map();
+            collect(root, files);
+            entry.root = root;
+            entry.files = files;
+            entry.head = head;
+            entry.fingerprints = new Map([...files].map(([path, node]) => [path, node.fingerprint ?? null]));
+            entry.error = false;
+          } catch (error) {
+            if (controller.signal.aborted) return;
+            entry.root = undefined;
+            entry.files = undefined;
+            entry.error = true;
+            console.error('Review Flow:', error);
+          }
+          if (controller.signal.aborted) return;
+          notify();
+        }
+      })().finally(() => { current = undefined; });
+      return current;
+    }
+    entry.refresh = () => refresh(true);
     function start(store) {
       if (controller.signal.aborted) return;
       entry.store = store;
       entry.target = store?.target;
+      started = true;
       if (!entry.target) listener = repo.state.onDidChange(schedule);
       refresh();
     }
@@ -114,7 +138,11 @@ function createSnapshots(git, load = review, targets) {
   });
   const openings = git.onDidOpenRepository(repo => { if (listeners.size) watch(repo); });
   const closings = git.onDidCloseRepository(close);
-  return { entries, subscribe, dispose() {
+  async function refresh() {
+    await Promise.all([...entries.values()].map(entry => entry.refresh?.()));
+  }
+
+  return { entries, subscribe, refresh, dispose() {
     disposed = true;
     selection?.dispose();
     openings.dispose();
