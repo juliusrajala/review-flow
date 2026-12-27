@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import manifest from '../package.json' with { type: 'json' };
 import { storeFor, type Checkout, type Store } from './store.ts';
+import { errorMessage } from './errors.ts';
 
 interface ToolCall { name?: string; arguments?: Record<string, unknown> }
 interface Request { jsonrpc: '2.0'; method: string; params?: ToolCall; id: string | number | null }
@@ -76,7 +77,7 @@ async function publishFlow(store: Store, args: Record<string, unknown>) {
     const { base, flows } = await store.saveFlow(args);
     return content({ published: { base, flows: flows.map(({ title }) => ({ title })) } });
   } catch (error) {
-    return content('Invalid flow report: ' + (error instanceof Error ? error.message : String(error)), true);
+    return content('Invalid flow report: ' + errorMessage(error), true);
   }
 }
 

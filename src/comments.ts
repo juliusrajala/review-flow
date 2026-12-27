@@ -185,7 +185,7 @@ function registerComments(context: ExtensionContext, vscode: typeof import('vsco
   }
 
   async function addFlow({ uri, root, flow, text }: { uri: Uri; root: string; flow: Flow; text: string }) {
-    if (!text?.trim()) throw Error('Enter a comment first.');
+    if (!text.trim()) throw Error('Enter a comment first.');
     if (location(uri)?.root !== root) throw Error('The call is outside the report checkout.');
     const range = new vscode.Range(flow.range.start - 1, 0, flow.range.end - 1, 0);
     const thread = controller.createCommentThread(uri, range, []);
