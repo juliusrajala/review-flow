@@ -107,8 +107,9 @@ function register(view: WebviewView, git: Git, vscode: typeof import('vscode'), 
     if (!['file', 'git'].includes(uri.scheme)) return;
     for (const entry of entries.values()) {
       const { files, target } = entry;
-      if (!files || (target && uri.scheme !== 'git')) continue;
-      if (uri.fragment?.startsWith('review-') && uri.fragment !== targetFragment(target)) continue;
+      const wrongScheme = target && uri.scheme !== 'git';
+      const wrongFragment = uri.fragment?.startsWith('review-') && uri.fragment !== targetFragment(target);
+      if (!files || wrongScheme || wrongFragment) continue;
       const id = fileId(files, uri);
       if (files.has(id)) return { entry, id };
     }
