@@ -5,6 +5,31 @@ const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
+// Build the VS Code mock used by the flow view tests.
+function mockVscode(commands, contexts, tree) {
+  const disposable = () => ({ dispose() {} });
+  return {
+    EventEmitter: class { constructor() { this.event = () => disposable(); } fire() {} dispose() {} },
+    TreeItem: class { constructor(label, collapsible) { this.label = label; this.collapsibleState = collapsible; } },
+    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+    ThemeIcon: class { static File = { id: 'file' }; constructor(id) { this.id = id; } },
+    Uri: { file: fsPath => ({ fsPath, scheme: 'file' }) },
+    window: {
+      createTreeView: () => tree,
+      showErrorMessage: error => { throw Error(error); },
+      showWarningMessage() {}, showInputBox: async () => undefined,
+      showQuickPick: async () => undefined
+    },
+    commands: {
+      registerCommand(name, fn) { commands.set(name, fn); return disposable(); },
+      async executeCommand(name, key, value) {
+        assert.equal(name, 'setContext');
+        contexts.set(key, value);
+      }
+    }
+  };
+}
+
 function fixture(t) {
   const disposable = () => ({ dispose() {} });
   const commands = new Map();
@@ -25,26 +50,7 @@ function fixture(t) {
     dispose() { this.disposed = true; }
   };
   const contexts = new Map();
-  const vscode = {
-    EventEmitter: class { constructor() { this.event = () => disposable(); } fire() {} dispose() {} },
-    TreeItem: class { constructor(label, collapsible) { this.label = label; this.collapsibleState = collapsible; } },
-    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
-    ThemeIcon: class { static File = { id: 'file' }; constructor(id) { this.id = id; } },
-    Uri: { file: fsPath => ({ fsPath, scheme: 'file' }) },
-    window: {
-      createTreeView: () => tree,
-      showErrorMessage: error => { throw Error(error); },
-      showWarningMessage() {}, showInputBox: async () => undefined,
-      showQuickPick: async () => undefined
-    },
-    commands: {
-      registerCommand(name, fn) { commands.set(name, fn); return disposable(); },
-      async executeCommand(name, key, value) {
-        assert.equal(name, 'setContext');
-        contexts.set(key, value);
-      }
-    }
-  };
+  const vscode = mockVscode(commands, contexts, tree);
   const report = { base: 'abc', flows: [{ title: 'Flow', nodes: [{
     symbol: 'a.js:call()', file: 'a.js', line: 1, endLine: 1, change: 'modified', children: []
   }] }] };

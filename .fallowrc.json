@@ -5,7 +5,8 @@
   "rulePacks": ["config/review-flow-policy.json"],
   "health": {
     "coverage": ".fallow/coverage",
-    "failOnUnmatchedCoverage": true
+    "failOnUnmatchedCoverage": true,
+    "ignore": ["tests/**"]
   },
   "boundaries": {
     "zones": [

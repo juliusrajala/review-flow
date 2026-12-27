@@ -51,6 +51,13 @@ async function storagePath(path: string): Promise<string> {
 
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+// Check a record before it is written to or read from disk.
+function validateRecord(root: string, record: ReviewRecord) {
+  if (typeof record.id !== 'string' || !threadId.test(record.id) || !record.file || isAbsolute(record.file) ||
+      !inside(root, join(root, record.file))) throw Error('Invalid review record.');
+  return record;
+}
+
 function validateTarget(target: Target | null) {
   if (target === null) return;
   if (!target || !['branch', 'commits'].includes(target.kind) ||
@@ -117,97 +124,35 @@ async function storeFor(checkout: string, base = join(homedir(), '.local/share/r
   return { ...working, active, select, watchTarget };
 }
 
-function recordsAt(root: string, dir: string, selection: Target | null) {
-  function validate(record: ReviewRecord) {
-    if (typeof record.id !== 'string' || !threadId.test(record.id) || !record.file || isAbsolute(record.file) ||
-        !inside(root, join(root, record.file))) throw Error('Invalid review record.');
-    return record;
-  }
-
-  async function get(id: string) {
-    if (typeof id !== 'string' || !threadId.test(id)) return;
+// Watch the flow snapshot file and report each change.
+function watchFlowSnapshot(dir: string, loadFlow: () => Promise<FlowReport | null>, notify: (value: FlowReport | null) => void, report: ReportError) {
+  let closed = false;
+  let watcher: FSWatcher | undefined;
+  let version = 0;
+  async function callback(_?: string, name?: string | null) {
+    if (closed || (name && name !== 'flow.snapshot')) return;
+    const ticket = ++version;
     try {
-      const record = validate(JSON.parse(await readFile(join(dir, id + '.json'), 'utf8')));
-      if (record.id !== id) throw Error('Review ID mismatch.');
-      return record;
+      const value = await loadFlow();
+      if (!closed && ticket === version) notify(value);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+      if (!closed && ticket === version) report(error);
     }
   }
-
-  async function list() {
-    let names;
-    try {
-      names = await readdir(dir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
-      throw error;
-    }
-    const records = [];
-    for (const name of names.filter(name => name.endsWith('.json'))) {
-      const record = await get(name.slice(0, -5));
-      if (record) records.push(record);
-    }
-    return records.sort((a, b) => a.created.localeCompare(b.created));
-  }
-
-  // Reserve the temporary file before reading. A reply and a resolution must
-  // not replace one another with stale snapshots from separate processes.
-  async function update(id: string, change: (current?: ReviewRecord) => ReviewRecord) {
-    const target = await realpath(dir);
-    if (target !== dir) throw Error('Unsafe review directory.');
-    const temp = join(target, id + '.tmp');
-    const handle = await open(temp, 'wx', 0o600);
-    let published = false;
-    try {
-      const current = await get(id);
-      const record = change(current);
-      if (record === current) return;
-      await handle.writeFile(JSON.stringify(record));
-      await rename(temp, join(target, id + '.json'));
-      published = true;
-    } finally {
-      await handle.close();
-      if (!published) await rm(temp, { force: true });
-    }
-  }
-
-  async function save(record: ReviewRecord) {
-    validate(record);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await update(record.id, current => {
-      if (current?.resolved) throw Error('This review thread is already resolved.');
-      // Two windows can both start a reply from the same saved thread.
-      if (current && (record.messages.length !== current.messages.length + 1 ||
-          current.messages.some((message, index) => record.messages[index] !== message))) {
-        throw Error('This thread changed in another window. Reload before replying.');
-      }
-      return record;
-    });
-  }
-
-  async function resolve(id: string) {
-    const existing = await get(id);
-    if (!existing) return false;
-    if (existing.resolved) return true;
-    await update(id, record => {
-      if (!record) throw Error('Review thread not found.');
-      return record.resolved ? record : { ...record, resolved: true };
-    });
-    return true;
-  }
-
-  function onResolved(notify: (record: ReviewRecord) => void, report: ReportError) {
-    const watcher = watch(dir, { persistent: false }, (_, name) => {
-      if (!name?.endsWith('.json')) return;
-      get(name.slice(0, -5)).then(record => {
-        if (record?.resolved) notify(record);
-      }).catch(report);
-    });
+  // Create the private directory before watching. The initial read also
+  // captures a publication that happens while this setup is in progress.
+  const ready = mkdir(dir, { recursive: true, mode: 0o700 }).then(() => {
+    if (closed) return;
+    watcher = watch(dir, { persistent: false }, callback);
     watcher.on('error', report);
-    return watcher;
-  }
+    return callback();
+  });
+  ready.catch(error => { if (!closed) report(error); });
+  return { ready, close() { closed = true; watcher?.close(); watcher = undefined; } };
+}
 
+// Build the flow snapshot store for one directory and selection.
+function createFlowStore(dir: string, selection: Target | null) {
   async function saveFlow(input: unknown) {
     const report = validateReport(input);
     if (report.tip !== selection?.tip || (selection && report.base !== selection.base)) {
@@ -248,32 +193,113 @@ function recordsAt(root: string, dir: string, selection: Target | null) {
   }
 
   function onFlowChange(notify: (value: FlowReport | null) => void, report: ReportError) {
-    let closed = false;
-    let watcher: FSWatcher | undefined;
-    let version = 0;
-    async function callback(_?: string, name?: string | null) {
-      if (closed || (name && name !== 'flow.snapshot')) return;
-      const ticket = ++version;
-      try {
-        const value = await loadFlow();
-        if (!closed && ticket === version) notify(value);
-      } catch (error) {
-        if (!closed && ticket === version) report(error);
-      }
-    }
-    // Create the private directory before watching. The initial read also
-    // captures a publication that happens while this setup is in progress.
-    const ready = mkdir(dir, { recursive: true, mode: 0o700 }).then(() => {
-      if (closed) return;
-      watcher = watch(dir, { persistent: false }, callback);
-      watcher.on('error', report);
-      return callback();
-    });
-    ready.catch(error => { if (!closed) report(error); });
-    return { ready, close() { closed = true; watcher?.close(); watcher = undefined; } };
+    return watchFlowSnapshot(dir, loadFlow, notify, report);
   }
 
-  return { target: selection, list, get, save, resolve, onResolved, saveFlow, loadFlow, clearFlow, onFlowChange };
+  return { saveFlow, loadFlow, clearFlow, onFlowChange };
+}
+
+// Build the read and write access for one record directory.
+function createRecordAccess(root: string, dir: string) {
+  // Read and validate one record, or return undefined when it is missing.
+  async function get(id: string) {
+    if (typeof id !== 'string' || !threadId.test(id)) return;
+    try {
+      const record = validateRecord(root, JSON.parse(await readFile(join(dir, id + '.json'), 'utf8')));
+      if (record.id !== id) throw Error('Review ID mismatch.');
+      return record;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
+    }
+  }
+
+  // Write a record through a temporary file so readers never see a partial write.
+  async function update(id: string, change: (current?: ReviewRecord) => ReviewRecord) {
+    const target = await realpath(dir);
+    if (target !== dir) throw Error('Unsafe review directory.');
+    const temp = join(target, id + '.tmp');
+    const handle = await open(temp, 'wx', 0o600);
+    let published = false;
+    try {
+      const current = await get(id);
+      const record = change(current);
+      if (record === current) return;
+      await handle.writeFile(JSON.stringify(record));
+      await rename(temp, join(target, id + '.json'));
+      published = true;
+    } finally {
+      await handle.close();
+      if (!published) await rm(temp, { force: true });
+    }
+  }
+
+  return { get, update };
+}
+
+// Build the record store for one directory and selection.
+function createRecordStore(root: string, dir: string, selection: Target | null) {
+  const { get, update } = createRecordAccess(root, dir);
+
+  // Read every saved record and sort them by creation time.
+  async function list() {
+    let names;
+    try {
+      names = await readdir(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+      throw error;
+    }
+    const records = [];
+    for (const name of names.filter(name => name.endsWith('.json'))) {
+      const record = await get(name.slice(0, -5));
+      if (record) records.push(record);
+    }
+    return records.sort((a, b) => a.created.localeCompare(b.created));
+  }
+
+  async function save(record: ReviewRecord) {
+    validateRecord(root, record);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await update(record.id, current => {
+      if (current?.resolved) throw Error('This review thread is already resolved.');
+      // Two windows can both start a reply from the same saved thread.
+      if (current && (record.messages.length !== current.messages.length + 1 ||
+          current.messages.some((message, index) => record.messages[index] !== message))) {
+        throw Error('This thread changed in another window. Reload before replying.');
+      }
+      return record;
+    });
+  }
+
+  async function resolve(id: string) {
+    const existing = await get(id);
+    if (!existing) return false;
+    if (existing.resolved) return true;
+    await update(id, record => {
+      if (!record) throw Error('Review thread not found.');
+      return record.resolved ? record : { ...record, resolved: true };
+    });
+    return true;
+  }
+
+  function onResolved(notify: (record: ReviewRecord) => void, report: ReportError) {
+    const watcher = watch(dir, { persistent: false }, (_, name) => {
+      if (!name?.endsWith('.json')) return;
+      get(name.slice(0, -5)).then(record => {
+        if (record?.resolved) notify(record);
+      }).catch(report);
+    });
+    watcher.on('error', report);
+    return watcher;
+  }
+
+  const flow = createFlowStore(dir, selection);
+
+  return { target: selection, list, get, save, resolve, onResolved, ...flow };
+}
+
+function recordsAt(root: string, dir: string, selection: Target | null) {
+  return createRecordStore(root, dir, selection);
 }
 
 export { storeFor };

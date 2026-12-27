@@ -124,7 +124,6 @@ function symbolRange(symbol: SymbolInfo) {
 }
 
 function toVscodeRange(vscode: VSCode, range: Pick<Range, 'start' | 'end'>) {
-  if (!range) return;
   if (range instanceof vscode.Range) return range;
   return new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character);
 }

@@ -7,7 +7,8 @@ const { join } = require('node:path');
 const { registerComments } = require('../src/comments.ts');
 const { storeFor } = require('../src/store.ts');
 
-test('post, read, restore and resolve without changing the checkout', async t => {
+// Build a temporary checkout, Git repo and VS Code mock for the comment tests.
+async function setupCommentFixture(t, source) {
   const home = await mkdtemp(join(tmpdir(), 'local-reviews-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const root = join(home, 'checkout');
@@ -19,7 +20,6 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   execFileSync('git', ['init', '-q', '-b', 'main'], options);
   const file = fsPath => ({ fsPath, scheme: 'file' });
   const uri = file(join(root, 'sample.js'));
-  const source = 'one\ntwo\nthree';
   await writeFile(uri.fsPath, source);
   const before = status();
   const state = { HEAD: { name: 'main' }, workingTreeChanges: [], indexChanges: [], untrackedChanges: [{ uri }] };
@@ -43,6 +43,48 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   const start = () => registerComments({ subscriptions }, vscode, git, {
     get: path => storeFor(path, base), current: () => undefined, onChange() {}
   });
+  return { home, root, base, uri, source, before, doc, commands, controller, vscode, start, cli, status };
+}
+
+// Restore saved comments, resolve them externally, and confirm the store clears.
+async function restoreAndResolve(t, fixture, recordId) {
+  const { home, root, base, uri, source, before, commands, controller, vscode, start, cli, status } = fixture;
+  const restored = new Promise(resolve => {
+    controller.createCommentThread = (uri, range) => {
+      const restored = { uri, range, dispose() {} };
+      resolve(restored);
+      return restored;
+    };
+  });
+  const next = start();
+  const saved = await restored;
+  assert.equal(saved.comments[0].body, 'Why two?');
+  const disposed = Promise.withResolvers();
+  saved.dispose = disposed.resolve;
+  const external = await storeFor(root, base);
+  assert.equal(await external.resolve(recordId), true);
+  await disposed.promise;
+  assert.equal(next.counts.size, 0);
+  const local = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));
+  await commands['reviewFlow.submit']({ thread: local, text: 'Local resolution' });
+  local.collapsibleState = 1;
+  await commands['reviewFlow.submit']({ thread: local, text: 'Reply without hide()' });
+  assert.equal(local.collapsibleState, vscode.CommentThreadCollapsibleState.Collapsed);
+  await commands['reviewFlow.resolve'](local);
+  assert.equal(next.counts.size, 0);
+  assert.deepEqual(cli('list'), []);
+  assert.equal(status(), before);
+  assert.equal(await readFile(uri.fsPath, 'utf8'), source);
+  await assert.rejects(storeFor(root, join(root, 'reviews')), /outside/);
+  const alias = join(home, 'redirect');
+  await symlink(root, alias);
+  await assert.rejects(storeFor(root, join(alias, 'private')), /outside/);
+}
+
+test('post, read, restore and resolve without changing the checkout', async t => {
+  const text = 'one\ntwo\nthree';
+  const fixture = await setupCommentFixture(t, text);
+  const { home, root, base, uri, source, doc, commands, controller, vscode, start, cli } = fixture;
   const comments = start();
   assert.equal(controller.commentingRangeProvider.provideCommentingRanges(doc).length, 1);
   const thread = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));
@@ -75,36 +117,7 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   const other = join(home, 'second-checkout');
   await mkdir(other);
   assert.deepEqual(await (await storeFor(other, base)).list(), []);
-  const restored = new Promise(resolve => {
-    controller.createCommentThread = (uri, range) => {
-      const restored = { uri, range, dispose() {} };
-      resolve(restored);
-      return restored;
-    };
-  });
-  const next = start();
-  const saved = await restored;
-  assert.equal(saved.comments[0].body, 'Why two?');
-  const disposed = Promise.withResolvers();
-  saved.dispose = disposed.resolve;
-  const external = await storeFor(root, base);
-  assert.equal(await external.resolve(record.id), true);
-  await disposed.promise;
-  assert.equal(next.counts.size, 0);
-  const local = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));
-  await commands['reviewFlow.submit']({ thread: local, text: 'Local resolution' });
-  local.collapsibleState = 1;
-  await commands['reviewFlow.submit']({ thread: local, text: 'Reply without hide()' });
-  assert.equal(local.collapsibleState, vscode.CommentThreadCollapsibleState.Collapsed);
-  await commands['reviewFlow.resolve'](local);
-  assert.equal(next.counts.size, 0);
-  assert.deepEqual(cli('list'), []);
-  assert.equal(status(), before);
-  assert.equal(await readFile(uri.fsPath, 'utf8'), source);
-  await assert.rejects(storeFor(root, join(root, 'reviews')), /outside/);
-  const alias = join(home, 'redirect');
-  await symlink(root, alias);
-  await assert.rejects(storeFor(root, join(alias, 'private')), /outside/);
+  await restoreAndResolve(t, fixture, record.id);
 });
 
 test('failed flow comment saves preserve the editing draft', async t => {

@@ -71,6 +71,59 @@ async function pickTarget(vscode: typeof import('vscode'), repo: Repository, cur
   return { kind: option.mode, base, tip: to.hash, label: from.label + (branch ? ' … ' : ' → ') + to.label };
 }
 
+// Open a repository and start watching its checkout for target changes.
+function openRepository(repo: Repository, states: Map<string, State>, changed: { fire: (repo: Repository) => void }, report: (error: unknown) => void) {
+  const root = repo.rootUri.fsPath;
+  if (repo.rootUri.scheme !== 'file' || states.has(root)) return;
+  const state: State = { version: 0, ready: Promise.resolve() };
+  states.set(root, state);
+  async function refresh() {
+    const version = ++state.version;
+    const store = await state.checkout!.active();
+    if (states.get(root) !== state || version !== state.version) return;
+    if (state.store && JSON.stringify(store.target) === JSON.stringify(state.store.target)) return;
+    state.store = store;
+    if (state.initialized) changed.fire(repo);
+  }
+  state.ready = (async () => {
+    state.checkout = await storeFor(root);
+    if (states.get(root) !== state) return;
+    const watcher = await state.checkout.watchTarget(() => {
+      state.ready = refresh();
+      state.ready.catch(report);
+    }, report);
+    if (states.get(root) !== state) { watcher.close(); return; }
+    state.watcher = watcher;
+    state.refresh = refresh;
+    await refresh();
+  })();
+  state.ready.finally(() => { state.initialized = true; }).catch(report);
+}
+
+// Let the user pick a review target for one repository.
+async function chooseTarget(root: string | undefined, git: Git, vscode: typeof import('vscode'), states: Map<string, State>) {
+  const repos = git.repositories.filter(repo => repo.rootUri.scheme === 'file');
+  let repo = repos.find(repo => repo.rootUri.fsPath === root);
+  if (!repos.length) throw Error('Open a Git checkout first.');
+  if (!repo && repos.length === 1) repo = repos[0];
+  if (!repo) {
+    const items = repos.map(repo => ({ label: basename(repo.rootUri.fsPath), description: repo.rootUri.fsPath, repo }));
+    repo = (await vscode.window.showQuickPick(items, { title: 'Select a repository' }))?.repo;
+  }
+  if (!repo) return;
+  const path = repo.rootUri.fsPath;
+  const state = states.get(path);
+  if (!state) return;
+  // Allow a new selection even if a previously saved target cannot load.
+  await state.ready.catch(() => {});
+  if (!state.refresh) throw Error('Review storage unavailable.');
+  const target = await pickTarget(vscode, repo, state.store?.target);
+  if (target === undefined || states.get(path) !== state) return;
+  await state.checkout!.select(target);
+  state.ready = state.refresh();
+  await state.ready;
+}
+
 // The checkout owns the selection. Other windows and running agents see the same pair.
 function registerTargets(context: ExtensionContext, vscode: typeof import('vscode'), git: Git) {
   const states = new Map<string, State>();
@@ -78,31 +131,7 @@ function registerTargets(context: ExtensionContext, vscode: typeof import('vscod
   const report = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + errorMessage(error));
 
   function open(repo: Repository) {
-    const root = repo.rootUri.fsPath;
-    if (repo.rootUri.scheme !== 'file' || states.has(root)) return;
-    const state: State = { version: 0, ready: Promise.resolve() };
-    states.set(root, state);
-    async function refresh() {
-      const version = ++state.version;
-      const store = await state.checkout!.active();
-      if (states.get(root) !== state || version !== state.version) return;
-      if (state.store && JSON.stringify(store.target) === JSON.stringify(state.store.target)) return;
-      state.store = store;
-      if (state.initialized) changed.fire(repo);
-    }
-    state.ready = (async () => {
-      state.checkout = await storeFor(root);
-      if (states.get(root) !== state) return;
-      const watcher = await state.checkout.watchTarget(() => {
-        state.ready = refresh();
-        state.ready.catch(report);
-      }, report);
-      if (states.get(root) !== state) { watcher.close(); return; }
-      state.watcher = watcher;
-      state.refresh = refresh;
-      await refresh();
-    })();
-    state.ready.finally(() => { state.initialized = true; }).catch(report);
+    openRepository(repo, states, changed, report);
   }
 
   function close(repo: Repository) {
@@ -123,27 +152,8 @@ function registerTargets(context: ExtensionContext, vscode: typeof import('vscod
     return state.store;
   }
 
-  async function choose(root?: string) {
-    const repos = git.repositories.filter(repo => repo.rootUri.scheme === 'file');
-    let repo = repos.find(repo => repo.rootUri.fsPath === root);
-    if (!repos.length) throw Error('Open a Git checkout first.');
-    if (!repo && repos.length === 1) repo = repos[0];
-    if (!repo) {
-      const items = repos.map(repo => ({ label: basename(repo.rootUri.fsPath), description: repo.rootUri.fsPath, repo }));
-      repo = (await vscode.window.showQuickPick(items, { title: 'Select a repository' }))?.repo;
-    }
-    if (!repo) return;
-    const path = repo.rootUri.fsPath;
-    const state = states.get(path);
-    if (!state) return;
-    // Allow a new selection even if a previously saved target cannot load.
-    await state.ready.catch(() => {});
-    if (!state.refresh) throw Error('Review storage unavailable.');
-    const target = await pickTarget(vscode, repo, state.store?.target);
-    if (target === undefined || states.get(path) !== state) return;
-    await state.checkout!.select(target);
-    state.ready = state.refresh();
-    await state.ready;
+  function choose(root?: string) {
+    return chooseTarget(root, git, vscode, states);
   }
 
   context.subscriptions.push(changed, git.onDidOpenRepository(open), git.onDidCloseRepository(close),
