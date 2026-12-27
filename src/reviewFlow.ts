@@ -38,7 +38,9 @@ function isLine(value: unknown): value is number {
 function fields(value: unknown, allowed: string[], required: string[], label: string): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid ' + label + '.');
   const keys = Object.keys(value);
-  if (keys.some(key => !allowed.includes(key)) || required.some(key => !keys.includes(key))) {
+  const allowedKeys = new Set(allowed);
+  const presentKeys = new Set(keys);
+  if (keys.some(key => !allowedKeys.has(key)) || required.some(key => !presentKeys.has(key))) {
     throw Error('Invalid ' + label + ' fields.');
   }
 }
