@@ -53,7 +53,7 @@ function activate(context: ExtensionContext) {
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
   const scripts = vscode.Uri.joinPath(context.extensionUri, 'out', 'media');
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('local.reviewChanges', {
-    async resolveWebviewView(view, context, token) {
+    async resolveWebviewView(view, _context, token) {
       const web = view.webview;
       web.options = { enableScripts: true, localResourceRoots: [media, scripts] };
       const asset = (name: string, dir = media) => web.asWebviewUri(vscode.Uri.joinPath(dir, name));

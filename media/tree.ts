@@ -42,10 +42,6 @@ function updateIndicators(row: VisibleRow) {
   el.classList.toggle('show-review', repository || !folder || interacting);
 }
 
-function updateAllIndicators() {
-  for (const row of rows) updateIndicators(row);
-}
-
 function save() {
   host.setState({ selected, toggled: [...toggled] });
 }
