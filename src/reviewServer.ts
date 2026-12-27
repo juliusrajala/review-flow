@@ -72,23 +72,16 @@ function content(value: unknown, isError = false) {
   return { content: [{ type: 'text', text: JSON.stringify(value) }], isError };
 }
 
-async function call(store: Store, { name, arguments: args = {} }: ToolCall) {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return content('Invalid arguments.', true);
-  if (name === 'review_target' && !Object.keys(args).length) {
-    return content(store.target ?? { kind: 'working', label: 'Working Tree' });
+async function publishFlow(store: Store, args: Record<string, unknown>) {
+  try {
+    const { base, flows } = await store.saveFlow(args);
+    return content({ published: { base, flows: flows.map(({ title }) => ({ title })) } });
+  } catch (error) {
+    return content('Invalid flow report: ' + (error instanceof Error ? error.message : String(error)), true);
   }
-  if (name === 'review_publish_flow') {
-    try {
-      const { base, flows } = await store.saveFlow(args);
-      return content({ published: { base, flows: flows.map(({ title }) => ({ title })) } });
-    } catch (error) {
-      return content('Invalid flow report: ' + (error instanceof Error ? error.message : String(error)), true);
-    }
-  }
-  if (name === 'review_list' && !Object.keys(args).length) {
-    const open = (await store.list()).filter(thread => !thread.resolved);
-    return content(open.map(({ context, ...summary }) => summary));
-  }
+}
+
+async function callThread(store: Store, name: string | undefined, args: Record<string, unknown>) {
   if (Object.keys(args).length !== 1 || typeof args.id !== 'string') return content('Expected one thread ID.', true);
   if (name === 'review_show') {
     const thread = await store.get(args.id);
@@ -100,6 +93,19 @@ async function call(store: Store, { name, arguments: args = {} }: ToolCall) {
       : content('Thread not found.', true);
   }
   return content('Unknown review tool.', true);
+}
+
+async function call(store: Store, { name, arguments: args = {} }: ToolCall) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return content('Invalid arguments.', true);
+  if (name === 'review_target' && !Object.keys(args).length) {
+    return content(store.target ?? { kind: 'working', label: 'Working Tree' });
+  }
+  if (name === 'review_publish_flow') return publishFlow(store, args);
+  if (name === 'review_list' && !Object.keys(args).length) {
+    const open = (await store.list()).filter(thread => !thread.resolved);
+    return content(open.map(({ context, ...summary }) => summary));
+  }
+  return callThread(store, name, args);
 }
 
 const maxBytes = 16384;

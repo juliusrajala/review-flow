@@ -1,4 +1,25 @@
 {
   "ignoreDependencies": ["vscode"],
-  "entry": ["src/extension.ts", "media/tree.ts", "media/tree.css", "cli.js", "reviewServer.js"]
+  "entry": ["src/extension.ts", "media/tree.ts", "media/tree.css", "cli.js", "reviewServer.js"],
+  "supportEntry": ["scripts/test-coverage.js", "tests/**/*.test.js"],
+  "rulePacks": ["config/review-flow-policy.json"],
+  "health": {
+    "coverage": ".fallow/coverage",
+    "failOnUnmatchedCoverage": true
+  },
+  "boundaries": {
+    "zones": [
+      { "name": "extension", "patterns": ["src/comments.ts", "src/contracts.ts", "src/extension.ts", "src/flowView.ts", "src/git.ts", "src/icons.ts", "src/multiDiff.ts", "src/review.ts", "src/reviewFlow.ts", "src/snapshots.ts", "src/store.ts", "src/targets.ts"] },
+      { "name": "webview", "patterns": ["media/**"] },
+      { "name": "tools", "patterns": ["cli.js", "reviewServer.js", "scripts/**/*.js", "src/cli.ts", "src/reviewServer.ts"] },
+      { "name": "tests", "patterns": ["tests/**/*.js"] }
+    ],
+    "rules": [
+      { "from": "extension", "allow": ["extension", "tools"] },
+      { "from": "webview", "allow": [], "allowTypeOnly": ["extension"] },
+      { "from": "tools", "allow": ["extension", "tools"] },
+      { "from": "tests", "allow": ["extension", "webview", "tools"] }
+    ],
+    "coverage": { "requireAllFiles": true }
+  }
 }

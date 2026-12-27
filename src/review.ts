@@ -4,8 +4,7 @@ import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { Change, Repository } from './git.ts';
 import type { Target } from './store.ts';
-
-export type Badge = 'A' | 'R' | 'M' | 'D' | 'U';
+import type { Badge } from './contracts.ts';
 
 export interface FileNode {
   name: string;
@@ -90,16 +89,22 @@ function insert(root: Folder, path: string, file: Omit<FileNode, 'name'>) {
   }
 }
 
-async function review(repo: Repository, signal: AbortSignal, target?: Target | null) {
+interface Scan {
+  repo: Repository;
+  root: Folder;
+  head?: string;
+  target?: Target | null;
+  signal: AbortSignal;
+}
+
+async function scanTracked({ repo, root, head, target, signal }: Scan) {
   const base = repo.rootUri.fsPath;
-  const root = folder(basename(base));
-  const head = target?.base ?? repo.state.HEAD?.commit;
   // The two-argument diffBetweenWithStats uses three dots. Use a range
   // with an explicit left commit for both direct and merge-base comparisons.
   const range = target ? head + '..' + target.tip : head;
   const tracked = range ? await repo.diffBetweenWithStats2(range) : [];
   signal.throwIfAborted();
-  const seen = new Set();
+  const seen = new Set<string>();
   for (const change of tracked) {
     const path = change.uri.fsPath;
     seen.add(path);
@@ -109,6 +114,14 @@ async function review(repo: Repository, signal: AbortSignal, target?: Target | n
       ...(!target && change.status !== 6 ? { fingerprint: await fingerprint(path) } : {})
     });
   }
+  return seen;
+}
+
+async function review(repo: Repository, signal: AbortSignal, target?: Target | null) {
+  const base = repo.rootUri.fsPath;
+  const root = folder(basename(base));
+  const head = target?.base ?? repo.state.HEAD?.commit;
+  const seen = await scanTracked({ repo, root, head, target, signal });
   if (target) return root;
   const budget = { files: 64, bytes: 2 * 1024 * 1024 };
   const state = repo.state;

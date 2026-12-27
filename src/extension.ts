@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { ExtensionContext, TextEditor, WebviewView } from 'vscode';
 import type { Git } from './git.ts';
-import type { Badge, FileNode, Folder } from './review.ts';
+import type { FileNode, Folder } from './review.ts';
+import type { TreeAction, TreeRow } from './contracts.ts';
 import type { Icons } from './icons.ts';
 import type { Snapshot, Snapshots } from './snapshots.ts';
 import { registerComments, type Comments } from './comments.ts';
@@ -11,26 +12,12 @@ import { registerTargets, labelFor, targetFragment } from './targets.ts';
 import { createSnapshots } from './snapshots.ts';
 import { registerFlowView } from './flowView.ts';
 
-export interface TreeRow {
-  id: string;
-  name: string;
-  added?: number;
-  removed: number;
-  skipped?: number;
-  badge?: Badge;
-  icons?: ReturnType<Icons>;
-  children?: TreeRow[];
-  threads?: number;
-}
-
 export interface Entry extends Pick<Snapshot, 'files' | 'target' | 'error'> {
   tree?: TreeRow;
   rootName?: string;
 }
 
-export type TreeAction = { type: 'ready' } | {
-  type: 'open'; root: string; id: string; singleFile: boolean; base?: string; tip?: string;
-};
+export type { TreeAction, TreeRow } from './contracts.ts';
 
 function serialize(node: FileNode | Folder, id: string, icons?: Icons, root = true): TreeRow {
   const { name, added, removed, skipped, badge } = node;
@@ -84,8 +71,8 @@ function activate(context: ExtensionContext) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${web.cspSource}; img-src ${web.cspSource}; script-src 'nonce-${nonce}'">
 <link rel="stylesheet" href="${asset('tree.css')}">
 </head><body>
-<div id="message" role="status"></div>
-<div id="tree" role="tree" aria-label="Review Changes"></div>
+<div id="message" class="status-message" role="status"></div>
+<div id="tree" class="change-tree" role="tree" aria-label="Review Changes"></div>
 <script nonce="${nonce}" src="${asset('tree.js', scripts)}"></script>
 </body></html>`;
     }
@@ -106,27 +93,33 @@ function register(view: WebviewView, git: Git, vscode: typeof import('vscode'), 
   let lastActive: string | undefined;
   let unsubscribe: (() => void) | undefined;
 
+  function fileId(files: Map<string, FileNode>, uri: TextEditor['document']['uri']) {
+    if (!files.has(uri.fsPath) && uri.scheme === 'git') {
+      // The original side of a rename uses the old path.
+      for (const [path, node] of files) {
+        if (node.change.originalUri?.fsPath === uri.fsPath) return path;
+      }
+    }
+    return uri.fsPath;
+  }
+
+  function activeEntry(uri: TextEditor['document']['uri']) {
+    if (!['file', 'git'].includes(uri.scheme)) return;
+    for (const entry of entries.values()) {
+      const { files, target } = entry;
+      if (!files || (target && uri.scheme !== 'git')) continue;
+      if (uri.fragment?.startsWith('review-') && uri.fragment !== targetFragment(target)) continue;
+      const id = fileId(files, uri);
+      if (files.has(id)) return { entry, id };
+    }
+  }
+
   function follow(editor?: TextEditor) {
     if (!ready || !view.visible) return;
-    const uri = editor?.document.uri;
-    if (!uri || !['file', 'git'].includes(uri.scheme)) return;
-    for (const { files, target } of entries.values()) {
-      if (!files) continue;
-      if (target && uri.scheme !== 'git') continue;
-      if (uri.fragment?.startsWith('review-') && uri.fragment !== targetFragment(target)) continue;
-      let id = uri.fsPath;
-      if (!files.has(id) && uri.scheme === 'git') {
-        // The original side of a rename uses the old path.
-        for (const [path, node] of files) {
-          if (node.change.originalUri?.fsPath === id) { id = path; break; }
-        }
-      }
-      if (!files.has(id)) continue;
-      if (id !== lastActive) view.webview.postMessage({ activeFile: id });
-      lastActive = id;
-      return;
-    }
-    lastActive = undefined;
+    const match = editor && activeEntry(editor.document.uri);
+    const id = match?.id;
+    if (id && id !== lastActive) view.webview.postMessage({ activeFile: id });
+    lastActive = id;
   }
 
   function render() {

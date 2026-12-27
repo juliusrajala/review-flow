@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { mkdtemp, mkdir, rm } = require('node:fs/promises');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { pickTarget, tipUri } = require('../src/targets.ts');
+const { pickTarget, tipUri, registerTargets } = require('../src/targets.ts');
 const { createSnapshots, collect } = require('../src/snapshots.ts');
 const { review } = require('../src/review.ts');
 const { storeFor } = require('../src/store.ts');
@@ -42,6 +42,63 @@ test('branch mode pins the merge base; direct mode keeps the exact commit', asyn
   assert.equal(await pick('Compare Branches', 'main'), undefined);
   repo.getMergeBase = async () => undefined;
   await assert.rejects(pick('Compare Branches', 'main', 'origin/topic'), /common ancestor/);
+});
+
+test('target selection handles repository choices, cancellation, and refresh failures', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'review-targets-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const one = join(dir, 'one');
+  const two = join(dir, 'two');
+  await mkdir(one);
+  await mkdir(two);
+  const repos = [one, two].map(path => ({ rootUri: file(path) }));
+  const listeners = {};
+  const commands = {};
+  const errors = [];
+  let picks = [];
+  const vscode = {
+    EventEmitter: class {
+      constructor() { this.event = fn => { listeners.change = fn; return { dispose() {} }; }; }
+      fire(repo) { listeners.change?.(repo); }
+      dispose() {}
+    },
+    commands: { registerCommand(name, fn) { commands[name] = fn; return { dispose() {} }; } },
+    window: {
+      showErrorMessage: message => errors.push(message),
+      showQuickPick: async items => picks.shift()(items)
+    }
+  };
+  const git = {
+    repositories: repos,
+    onDidOpenRepository(fn) { listeners.open = fn; return { dispose() {} }; },
+    onDidCloseRepository(fn) { listeners.close = fn; return { dispose() {} }; }
+  };
+  const subscriptions = [];
+  const targets = registerTargets({ subscriptions }, vscode, git);
+  t.after(() => subscriptions.forEach(item => item.dispose?.()));
+  await targets.get(one);
+  assert.equal(targets.current(one).target, null);
+  assert.equal(targets.current('missing'), undefined);
+  await assert.rejects(targets.get('missing'), /Open the Git checkout/);
+  picks = [items => items[0], items => items[0]];
+  await commands['reviewFlow.selectTarget']();
+  assert.equal(errors.length, 0);
+
+  picks = [items => items[0], items => items[0]];
+  await commands['reviewFlow.selectTarget'](one);
+  assert.equal(targets.current(one).target, null);
+  picks = [() => undefined];
+  await commands['reviewFlow.selectTarget']();
+  assert.equal(targets.current(one).target, null);
+  listeners.close(repos[0]);
+  assert.equal(targets.current(one), undefined);
+  await assert.rejects(targets.get(one), /Open the Git checkout/);
+  listeners.open(repos[0]);
+  listeners.open(repos[0]);
+  await targets.get(one);
+  git.repositories = [];
+  await commands['reviewFlow.selectTarget']();
+  assert.match(errors.at(-1), /Open a Git checkout/);
 });
 
 test('one pinned comparison excludes local edits and opens both sides from Git', async () => {

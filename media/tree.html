@@ -1,0 +1,19 @@
+<!-- Static class reference for media/tree.ts and media/tree.css.
+     The extension creates this markup at runtime in its webview. -->
+<div id="message" class="status-message" role="status"></div>
+<div id="tree" class="change-tree show-counts" role="tree" aria-label="Review Changes">
+  <div class="tree-row folder repository expanded interacted count-row selected show-indicators show-review" role="treeitem" aria-level="1" aria-expanded="true">
+    <span class="name folder-name folder-open"><img alt=""></span>
+    <span class="count threads has-value">2</span>
+    <span class="count change-count added has-value">+3<span class="count unknown">?</span></span>
+    <span class="count change-count removed has-value">−1</span>
+    <button class="review" aria-label="Review All">⇄</button>
+  </div>
+  <div class="tree-row file count-row" role="treeitem" aria-level="2">
+    <span class="name file-name no-icon"></span>
+    <span class="count threads"></span>
+    <span class="count change-count added"></span>
+    <span class="count change-count removed"></span>
+    <span class="count status-badge" data-status="M">M</span>
+  </div>
+</div>

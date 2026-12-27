@@ -31,21 +31,24 @@ interface State {
 
 const markers = { added: '+ ', modified: '~ ', removed: '− ', context: '' };
 
+function messageItem(row: Extract<Row, { title: string }>, vscode: typeof import('vscode')) {
+  const { Expanded, None } = vscode.TreeItemCollapsibleState;
+  const item = new vscode.TreeItem(row.title, row.children?.length ? Expanded : None);
+  item.id = row.id;
+  item.tooltip = row.tooltip;
+  if (row.kind === 'repository') item.iconPath = vscode.ThemeIcon.Folder;
+  if (row.stale) {
+    item.iconPath = new vscode.ThemeIcon('warning');
+    item.description = 'Stale';
+    item.tooltip = 'The review changed. Use Refresh Flow in the view header or ask the agent to publish it again.';
+  }
+  return item;
+}
+
 // Only create VS Code items for rows that the native tree requests.
 function treeItem(row: Row, vscode: typeof import('vscode')) {
   const { Expanded, Collapsed, None } = vscode.TreeItemCollapsibleState;
-  if (!('symbol' in row)) {
-    const item = new vscode.TreeItem(row.title, row.children?.length ? Expanded : None);
-    item.id = row.id;
-    item.tooltip = row.tooltip;
-    if (row.stale) {
-      item.iconPath = new vscode.ThemeIcon('warning');
-      item.description = 'Stale';
-      item.tooltip = 'The review changed. Use Refresh Flow in the view header or ask the agent to publish it again.';
-    }
-    if (row.kind === 'repository') item.iconPath = vscode.ThemeIcon.Folder;
-    return item;
-  }
+  if (!('symbol' in row)) return messageItem(row, vscode);
   const label = markers[row.change] + functionName(row.symbol) + '()';
   const state = !row.children.length ? None : row.path.length === 2 ? Expanded : Collapsed;
   const item = new vscode.TreeItem(label, state);

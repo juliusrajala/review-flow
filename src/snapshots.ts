@@ -70,41 +70,41 @@ function createSnapshots(git: Git, load = review, targets?: Targets) {
       manual ||= force;
       if (!started) return Promise.resolve();
       if (current) return current;
+      async function scan() {
+        requested = false;
+        const status = manual && !entry.target;
+        manual = false;
+        try {
+          if (status) {
+            await repo.status();
+            clearTimeout(timer);
+          }
+          if (controller.signal.aborted) return false;
+          const head = entry.target?.base ?? repo.state.HEAD?.commit ?? null;
+          const root = await load(repo, controller.signal, entry.target);
+          if (controller.signal.aborted) return false;
+          const files = new Map<string, FileNode>();
+          collect(root, files);
+          entry.root = root;
+          entry.files = files;
+          entry.head = head;
+          entry.fingerprints = new Map([...files].map(([path, node]) => [path, node.fingerprint ?? null]));
+          entry.error = false;
+        } catch (error) {
+          if (controller.signal.aborted) return false;
+          entry.root = undefined;
+          entry.files = undefined;
+          entry.error = true;
+          console.error('Review Flow:', error);
+        }
+        return !controller.signal.aborted;
+      }
       current = (async () => {
         // Let current hold the drain promise before user code can fire events.
         await Promise.resolve();
         // One drain owns the scan. New events join it instead of starting
         // a competing scan. Every caller waits for the requested work.
-        while (requested && !controller.signal.aborted) {
-          requested = false;
-          const status = manual && !entry.target;
-          manual = false;
-          try {
-            if (status) {
-              await repo.status();
-              clearTimeout(timer);
-            }
-            if (controller.signal.aborted) return;
-            const head = entry.target?.base ?? repo.state.HEAD?.commit ?? null;
-            const root = await load(repo, controller.signal, entry.target);
-            if (controller.signal.aborted) return;
-            const files = new Map<string, FileNode>();
-            collect(root, files);
-            entry.root = root;
-            entry.files = files;
-            entry.head = head;
-            entry.fingerprints = new Map([...files].map(([path, node]) => [path, node.fingerprint ?? null]));
-            entry.error = false;
-          } catch (error) {
-            if (controller.signal.aborted) return;
-            entry.root = undefined;
-            entry.files = undefined;
-            entry.error = true;
-            console.error('Review Flow:', error);
-          }
-          if (controller.signal.aborted) return;
-          notify();
-        }
+        while (requested && await scan()) notify();
       })().finally(() => { current = undefined; });
       return current;
     }

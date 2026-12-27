@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "None",
+    "moduleResolution": "Classic",
+    "moduleDetection": "legacy",
+    "resolveJsonModule": false,
+    "noEmit": false,
+    "outDir": "out",
+    "types": []
+  },
+  "include": ["media/tree.ts", "src/contracts.ts"]
+}

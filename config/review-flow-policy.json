@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "review-flow",
+  "description": "Keep extension and webview code away from process and network side effects.",
+  "rules": [
+    {
+      "id": "no-shell-in-ui",
+      "kind": "banned-effect",
+      "effects": ["shell"],
+      "zones": ["extension", "webview"],
+      "message": "Use the standalone tools for Git and process operations.",
+      "severity": "error"
+    },
+    {
+      "id": "no-network-in-ui",
+      "kind": "banned-effect",
+      "effects": ["network"],
+      "zones": ["extension", "webview"],
+      "message": "Review Flow must keep reviews local.",
+      "severity": "error"
+    }
+  ]
+}

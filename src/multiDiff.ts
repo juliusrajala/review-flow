@@ -3,7 +3,8 @@ import { realpath } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import type { Range, Uri } from 'vscode';
 import type { Git } from './git.ts';
-import type { Entry, TreeAction } from './extension.ts';
+import type { Entry } from './extension.ts';
+import type { TreeAction } from './contracts.ts';
 import type { Snapshot } from './snapshots.ts';
 import type { Call } from './reviewFlow.ts';
 import type { FileNode } from './review.ts';
@@ -156,39 +157,61 @@ async function verifyFlowSymbol(node: Call, uri: Uri, vscode: VSCode) {
   return toVscodeRange(vscode, match);
 }
 
+function insideCheckout(root: string, path: string) {
+  const rel = relative(root, path);
+  return rel && rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel);
+}
+
+interface FlowTarget {
+  node: Call;
+  snapshot: Snapshot;
+  path: string;
+  change?: FileNode;
+  git: Git;
+  vscode: VSCode;
+}
+
+function removedUri({ snapshot, change, git }: FlowTarget) {
+  const head = snapshot.head ?? null;
+  if (!change || ['A', 'U'].includes(change.badge)) throw Error('The removed flow target has no original revision.');
+  if (!head) throw Error('No reviewed HEAD is available for removed lines.');
+  return git.toGitUri(change.change.originalUri ?? change.change.uri, head);
+}
+
+function comparisonUri({ node, snapshot, path, change, git, vscode }: FlowTarget) {
+  if (node.change !== 'context' && (!change || change.badge === 'D')) throw Error('No matching change in this comparison.');
+  return tipUri(git, vscode.Uri.file(path), snapshot.target!);
+}
+
+async function workingUri({ node, snapshot, path, change, vscode }: FlowTarget) {
+  // Check the physical target, but use the same URI as Git and the editor.
+  const root = await realpath(snapshot.rootPath);
+  let actual;
+  try { actual = await realpath(path); } catch { throw Error('Flow target no longer exists: ' + node.file); }
+  if (!insideCheckout(root, actual)) throw Error('Flow target leaves the checkout through a symlink.');
+  if (node.change !== 'context' && !change) throw Error('The flow target is no longer changed.');
+  return vscode.Uri.file(path);
+}
+
+function flowUri(target: FlowTarget) {
+  const { node, snapshot } = target;
+  if (node.change === 'removed') return removedUri(target);
+  if (snapshot.target) return comparisonUri(target);
+  return workingUri(target);
+}
+
 async function resolveFlowTarget(node: Call, snapshot: Snapshot, git: Git, vscode: VSCode) {
   const head = snapshot.head ?? null;
   if (node.stale || node.tip !== snapshot.target?.tip || (node.base !== undefined && node.base !== head)) throw Error('The flow report is stale. Publish it again.');
   const path = resolve(snapshot.rootPath, node.file);
-  const rel = relative(snapshot.rootPath, path);
-  if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw Error('Flow target is outside the checkout.');
+  if (!insideCheckout(snapshot.rootPath, path)) throw Error('Flow target is outside the checkout.');
   const change = snapshot.files?.get(path);
-  const original = node.change === 'removed';
-  let uri;
-  if (original) {
-    if (!change || ['A', 'U'].includes(change.badge)) throw Error('The removed flow target has no original revision.');
-    if (!head) throw Error('No reviewed HEAD is available for removed lines.');
-    uri = git.toGitUri(change.change.originalUri ?? change.change.uri, head);
-  } else if (snapshot.target) {
-    if (node.change !== 'context' && (!change || change.badge === 'D')) throw Error('No matching change in this comparison.');
-    uri = tipUri(git, vscode.Uri.file(path), snapshot.target);
-  } else {
-    // Check the physical target, but use the same URI as Git and the editor.
-    const root = await realpath(snapshot.rootPath);
-    let actual;
-    try { actual = await realpath(path); } catch { throw Error('Flow target no longer exists: ' + node.file); }
-    const actualRel = relative(root, actual);
-    if (!actualRel || actualRel === '..' || actualRel.startsWith('../') || isAbsolute(actualRel)) {
-      throw Error('Flow target leaves the checkout through a symlink.');
-    }
-    if (node.change !== 'context' && !change) throw Error('The flow target is no longer changed.');
-    uri = vscode.Uri.file(path);
-  }
+  const uri = await flowUri({ node, snapshot, path, change, git, vscode });
   const doc = await vscode.workspace.openTextDocument(uri);
   const last = node.endLine ?? node.line;
   if (last > doc.lineCount) throw Error('The flow line range is stale.');
   const range = await verifyFlowSymbol(node, uri, vscode) ?? new vscode.Range(node.line - 1, 0, last - 1, 0);
-  return { uri, range, change, original };
+  return { uri, range, change, original: node.change === 'removed' };
 }
 
 async function openFlowNode(node: Call, snapshot: Snapshot, git: Git, vscode: VSCode, isCurrent: () => boolean = () => true) {

@@ -18,6 +18,14 @@ test('icon lookup prefers exact names, compound extensions and named folders', (
   assert.deepEqual(iconKeys(theme, 'src', true), ['src', 'src-open']);
 });
 
+async function waitFor(condition, message) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (condition()) return;
+    await new Promise(setImmediate);
+  }
+  assert.fail(message);
+}
+
 function repository(path = '/repo') {
   return {
     rootUri: { fsPath: path, scheme: 'file' },
@@ -51,6 +59,16 @@ test('one comparison covers all tracked files and nested totals', async () => {
   assert.equal(files.get(b.id).head, 'abc');
   assert.ok(!('change' in b));
   assert.deepEqual([root.added, root.removed], [8, 7]);
+});
+
+test('tracked scans stop before reading files after cancellation', async () => {
+  const repo = repository();
+  const controller = new AbortController();
+  repo.diffBetweenWithStats2 = async () => {
+    controller.abort();
+    return [{ uri: { fsPath: '/repo/a.ts' }, status: 5, insertions: 1, deletions: 0 }];
+  };
+  await assert.rejects(review(repo, controller.signal), /aborted/);
 });
 
 test('working tree fingerprints change when file content changes', async t => {
@@ -229,6 +247,51 @@ test('collapse command uses the resolved Review Changes view', async t => {
   dispose();
 });
 
+test('webview messages reject stale targets and report open failures', async t => {
+  const disposable = { dispose() {} };
+  let receive, visibility;
+  const errors = [];
+  const view = {
+    visible: true,
+    onDidChangeVisibility(fn) { visibility = fn; return disposable; },
+    onDidDispose() { return disposable; },
+    webview: { onDidReceiveMessage(fn) { receive = fn; return disposable; }, postMessage() {} }
+  };
+  const repo = {
+    rootUri: { fsPath: '/repo', scheme: 'file' },
+    state: { HEAD: { commit: 'a'.repeat(40) }, workingTreeChanges: [], indexChanges: [], untrackedChanges: [], onDidChange: () => disposable },
+    diffBetweenWithStats2: async () => [{ uri: { fsPath: '/repo/a.ts', scheme: 'file' }, status: 5, insertions: 1, deletions: 1 }]
+  };
+  const git = {
+    repositories: [repo], onDidOpenRepository: () => disposable, onDidCloseRepository: () => disposable,
+    toGitUri: uri => ({ ...uri, scheme: 'git' })
+  };
+  const vscode = {
+    workspace: { getConfiguration: () => ({ get: () => false }), onDidChangeConfiguration: () => disposable },
+    window: { onDidChangeActiveTextEditor: () => disposable, showErrorMessage: message => errors.push(message), showWarningMessage() {} },
+    commands: {
+      registerCommand: () => disposable,
+      executeCommand: async () => { throw Error('Open failed'); }
+    },
+    Uri: { parse: value => value }
+  };
+  require('../src/extension.ts').register(view, git, vscode);
+  t.after(() => visibility());
+  receive({ type: 'ready' });
+  for (let i = 0; i < 4; i++) await new Promise(setImmediate);
+  const message = { type: 'open', root: '/repo', id: '/repo/a.ts', base: 'a'.repeat(40), tip: 'b'.repeat(40), singleFile: true };
+  await receive(message);
+  assert.equal(errors.length, 0);
+  message.base = undefined;
+  message.tip = undefined;
+  await receive(message);
+  for (let i = 0; i < 4; i++) await new Promise(setImmediate);
+  assert.match(errors.at(-1), /Open failed|multi-diff/);
+  view.visible = false;
+  await receive(message);
+  assert.equal(errors.length, 1);
+});
+
 test('hidden view does not scan; bursts merge; hiding drops pending work', async t => {
   const repo = repository();
   let scans = 0;
@@ -283,9 +346,7 @@ test('hidden view does not scan; bursts merge; hiding drops pending work', async
   view.visible = true;
   visibility();
   receive({ type: 'ready' });
-  await new Promise(setImmediate);
-  await new Promise(setImmediate);
-  await new Promise(setImmediate);
+  await waitFor(() => indicators !== undefined, 'The initial review tree was not rendered.');
   assert.equal(indicators, false);
   showFolders = true;
   configure({ affectsConfiguration: key => key === 'reviewFlow.showFolderIndicators' });
@@ -297,7 +358,7 @@ test('hidden view does not scan; bursts merge; hiding drops pending work', async
   assert.equal(scans, 1);
   for (let i = 0; i < 50; i++) status();
   t.mock.timers.tick(300);
-  await new Promise(setImmediate);
+  await waitFor(() => scans === 2, 'The queued Git scan did not finish.');
   assert.equal(scans, 2);
   status();
   view.visible = false;
@@ -308,7 +369,7 @@ test('hidden view does not scan; bursts merge; hiding drops pending work', async
   view.visible = true;
   visibility();
   receive({ type: 'ready' });
-  await new Promise(setImmediate);
+  await waitFor(() => scans === 3 && roots?.length === 1, 'The restored review tree was not rendered.');
   assert.deepEqual(roots.map(root => root.id), ['/repo']);
   assert.equal(scans, 3);
   close({ ...repo });

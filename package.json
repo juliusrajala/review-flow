@@ -6,11 +6,21 @@
   "version": "0.2.0",
   "private": true,
   "license": "UNLICENSED",
-  "categories": ["SCM Providers"],
+  "categories": [
+    "SCM Providers"
+  ],
   "files": [
-    "out/src/*.js", "out/media/tree.js", "media/tree.css",
-    "reviewServer.js", "src/package.json", "src/reviewServer.ts", "src/store.ts", "src/reviewFlow.ts",
-    "docs/review-flow.md", "docs/review.png"
+    "out/src/*.js",
+    "out/media/tree.js",
+    "media/tree.css",
+    "media/tree.html",
+    "reviewServer.js",
+    "src/package.json",
+    "src/reviewServer.ts",
+    "src/store.ts",
+    "src/reviewFlow.ts",
+    "docs/review-flow.md",
+    "docs/review.png"
   ],
   "engines": {
     "vscode": "^1.151.0"
@@ -49,44 +59,127 @@
       {
         "key": "shift+enter",
         "command": "type",
-        "args": { "text": "\n" },
+        "args": {
+          "text": "\n"
+        },
         "when": "commentEditorFocused && commentController == reviewFlow && config.reviewFlow.submitOnEnter && !isComposing"
       }
     ],
     "commands": [
-      { "command": "reviewFlow.selectTarget", "title": "Review Flow: Select Review Target", "icon": "$(git-compare)" },
-      { "command": "reviewFlow.collapseAll", "title": "Review Flow: Collapse All Changes", "icon": "$(collapse-all)" },
-      { "command": "reviewFlow.refreshChanges", "title": "Review Flow: Refresh Changes", "icon": "$(refresh)" },
-      { "command": "reviewFlow.refreshFlow", "title": "Review Flow: Refresh Flow", "icon": "$(refresh)" },
-      { "command": "reviewFlow.submit", "title": "Post Local Comment" },
-      { "command": "reviewFlow.resolve", "title": "Resolve Local Thread", "icon": "$(check)" },
-      { "command": "reviewFlow.open", "title": "Open Review Flow Call", "icon": "$(go-to-file)" },
-      { "command": "reviewFlow.comment", "title": "Comment on Review Flow Call", "icon": "$(comment)" }
+      {
+        "command": "reviewFlow.selectTarget",
+        "title": "Review Flow: Select Review Target",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "reviewFlow.collapseAll",
+        "title": "Review Flow: Collapse All Changes",
+        "icon": "$(collapse-all)"
+      },
+      {
+        "command": "reviewFlow.refreshChanges",
+        "title": "Review Flow: Refresh Changes",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "reviewFlow.refreshFlow",
+        "title": "Review Flow: Refresh Flow",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "reviewFlow.submit",
+        "title": "Post Local Comment"
+      },
+      {
+        "command": "reviewFlow.resolve",
+        "title": "Resolve Local Thread",
+        "icon": "$(check)"
+      },
+      {
+        "command": "reviewFlow.open",
+        "title": "Open Review Flow Call",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "reviewFlow.comment",
+        "title": "Comment on Review Flow Call",
+        "icon": "$(comment)"
+      }
     ],
     "menus": {
       "view/title": [
-        { "command": "reviewFlow.selectTarget", "when": "view == local.reviewFlow || view == local.reviewChanges", "group": "navigation@1" },
-        { "command": "reviewFlow.refreshChanges", "when": "view == local.reviewChanges", "group": "navigation@2" },
-        { "command": "reviewFlow.refreshFlow", "when": "view == local.reviewFlow && reviewFlow.hasStaleReport", "group": "navigation@2" },
-        { "command": "reviewFlow.collapseAll", "when": "view == local.reviewChanges", "group": "navigation@4" }
+        {
+          "command": "reviewFlow.selectTarget",
+          "when": "view == local.reviewFlow || view == local.reviewChanges",
+          "group": "navigation@1"
+        },
+        {
+          "command": "reviewFlow.refreshChanges",
+          "when": "view == local.reviewChanges",
+          "group": "navigation@2"
+        },
+        {
+          "command": "reviewFlow.refreshFlow",
+          "when": "view == local.reviewFlow && reviewFlow.hasStaleReport",
+          "group": "navigation@2"
+        },
+        {
+          "command": "reviewFlow.collapseAll",
+          "when": "view == local.reviewChanges",
+          "group": "navigation@4"
+        }
       ],
       "comments/commentThread/context": [
-        { "command": "reviewFlow.submit", "when": "commentController == reviewFlow && (commentThread == localOpen || commentThread == localDraft)", "group": "inline@1" }
+        {
+          "command": "reviewFlow.submit",
+          "when": "commentController == reviewFlow && (commentThread == localOpen || commentThread == localDraft)",
+          "group": "inline@1"
+        }
       ],
       "comments/commentThread/title": [
-        { "command": "reviewFlow.resolve", "when": "commentController == reviewFlow && commentThread == localOpen", "group": "inline@1" }
+        {
+          "command": "reviewFlow.resolve",
+          "when": "commentController == reviewFlow && commentThread == localOpen",
+          "group": "inline@1"
+        }
       ],
       "view/item/context": [
-        { "command": "reviewFlow.open", "when": "view == local.reviewFlow && (viewItem == flowNode || viewItem == removedFlowNode)", "group": "navigation" },
-        { "command": "reviewFlow.comment", "when": "view == local.reviewFlow && viewItem == flowNode", "group": "inline@2" }
+        {
+          "command": "reviewFlow.open",
+          "when": "view == local.reviewFlow && (viewItem == flowNode || viewItem == removedFlowNode)",
+          "group": "navigation"
+        },
+        {
+          "command": "reviewFlow.comment",
+          "when": "view == local.reviewFlow && viewItem == flowNode",
+          "group": "inline@2"
+        }
       ],
       "commandPalette": [
-        { "command": "reviewFlow.refreshFlow", "when": "false" },
-        { "command": "reviewFlow.collapseAll", "when": "false" },
-        { "command": "reviewFlow.submit", "when": "false" },
-        { "command": "reviewFlow.resolve", "when": "false" },
-        { "command": "reviewFlow.open", "when": "false" },
-        { "command": "reviewFlow.comment", "when": "false" }
+        {
+          "command": "reviewFlow.refreshFlow",
+          "when": "false"
+        },
+        {
+          "command": "reviewFlow.collapseAll",
+          "when": "false"
+        },
+        {
+          "command": "reviewFlow.submit",
+          "when": "false"
+        },
+        {
+          "command": "reviewFlow.resolve",
+          "when": "false"
+        },
+        {
+          "command": "reviewFlow.open",
+          "when": "false"
+        },
+        {
+          "command": "reviewFlow.comment",
+          "when": "false"
+        }
       ]
     },
     "views": {
@@ -106,20 +199,24 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.webview.json",
     "typecheck": "tsc --noEmit",
     "fallow": "fallow",
-    "qa": "npm run typecheck && npm run build && npm test && npm run qa:fallow",
-    "qa:fallow": "fallow && fallow architecture && fallow security && fallow flags",
+    "qa": "npm run typecheck && npm run build && npm run test:package && npm run test:coverage && npm run qa:fallow",
+    "test": "node --test",
+    "test:coverage": "node scripts/test-coverage.js",
+    "qa:fallow": "fallow && fallow health --css --coverage-gaps && fallow architecture && fallow security && fallow flags",
+    "test:package": "node scripts/test-package.js",
     "qa:diff": "fallow audit --base HEAD",
     "vscode:prepublish": "npm run build",
-    "test": "node --test",
     "package": "mkdir -p dist && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links --out dist/"
   },
   "devDependencies": {
+    "@types/jsdom": "^27.0.0",
     "@types/node": "^24.19.5",
     "@types/vscode": "^1.150.0",
     "fallow": "^4.0.1",
+    "jsdom": "^27.4.0",
     "typescript": "^5.9.3"
   }
 }
