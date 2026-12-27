@@ -30,14 +30,15 @@ async function loadIcons(vscode: typeof import('vscode'), web: Webview, media: U
   web.options = { enableScripts: true, localResourceRoots: [...(web.options.localResourceRoots ?? [media]), vscode.Uri.file(root)] };
   const cache = new Map<string, string>();
   function url(key: string) {
+    const cached = cache.get(key);
+    if (cached) return cached;
     const icon = data.iconDefinitions[key]?.iconPath;
     if (!icon) return;
-    if (!cache.has(key)) {
-      const file = resolve(dirname(path), icon);
-      if (!file.startsWith(root + sep) || !file.endsWith('.svg')) return;
-      cache.set(key, web.asWebviewUri(vscode.Uri.file(file)).toString());
-    }
-    return cache.get(key);
+    const file = resolve(dirname(path), icon);
+    if (!file.startsWith(root + sep) || !file.endsWith('.svg')) return;
+    const url = web.asWebviewUri(vscode.Uri.file(file)).toString();
+    cache.set(key, url);
+    return url;
   }
   return (name, folder, root) => iconKeys(data, name, folder, root).map(url);
 }
