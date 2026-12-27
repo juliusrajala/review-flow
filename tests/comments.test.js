@@ -4,8 +4,8 @@ const { mkdtemp, mkdir, writeFile, readFile, rm, symlink } = require('node:fs/pr
 const { execFileSync } = require('node:child_process');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { registerComments } = require('../src/comments');
-const { storeFor } = require('../src/store');
+const { registerComments } = require('../src/comments.ts');
+const { storeFor } = require('../src/store.ts');
 
 test('post, read, restore and resolve without changing the checkout', async t => {
   const home = await mkdtemp(join(tmpdir(), 'local-reviews-'));
@@ -93,6 +93,9 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   assert.equal(next.counts.size, 0);
   const local = controller.createCommentThread(uri, new vscode.Range(1, 0, 1));
   await commands['reviewFlow.submit']({ thread: local, text: 'Local resolution' });
+  local.collapsibleState = 1;
+  await commands['reviewFlow.submit']({ thread: local, text: 'Reply without hide()' });
+  assert.equal(local.collapsibleState, vscode.CommentThreadCollapsibleState.Collapsed);
   await commands['reviewFlow.resolve'](local);
   assert.equal(next.counts.size, 0);
   assert.deepEqual(cli('list'), []);

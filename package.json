@@ -8,13 +8,14 @@
   "license": "UNLICENSED",
   "categories": ["SCM Providers"],
   "files": [
-    "src/*.js", "reviewServer.js", "media/tree.css", "media/tree.js",
+    "out/src/*.js", "out/media/tree.js", "media/tree.css",
+    "reviewServer.js", "src/package.json", "src/reviewServer.ts", "src/store.ts", "src/reviewFlow.ts",
     "docs/review-flow.md", "docs/review.png"
   ],
   "engines": {
     "vscode": "^1.151.0"
   },
-  "main": "./src/extension.js",
+  "main": "./out/src/extension.js",
   "extensionDependencies": [
     "vscode.git"
   ],
@@ -105,7 +106,20 @@
     }
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "fallow": "fallow",
+    "qa": "npm run typecheck && npm run build && npm test && npm run qa:fallow",
+    "qa:fallow": "fallow && fallow architecture && fallow security && fallow flags",
+    "qa:diff": "fallow audit --base HEAD",
+    "vscode:prepublish": "npm run build",
     "test": "node --test",
     "package": "mkdir -p dist && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links --out dist/"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/vscode": "^1.150.0",
+    "fallow": "^4.0.1",
+    "typescript": "^5.9.3"
   }
 }

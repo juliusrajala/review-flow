@@ -1,30 +1,59 @@
-const { createHash, randomUUID } = require('node:crypto');
-const { watch } = require('node:fs');
-const { mkdir, open, readFile, readdir, realpath, rename, rm } = require('node:fs/promises');
-const { validateReport } = require('./reviewFlow');
-const { homedir } = require('node:os');
-const { basename, dirname, join, relative, isAbsolute } = require('node:path');
+import type { FSWatcher } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { watch } from 'node:fs';
+import { mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, dirname, join, relative, isAbsolute } from 'node:path';
+import type { FlowReport, flowContext } from './reviewFlow.ts';
+import { validateReport } from './reviewFlow.ts';
+
+export interface Target {
+  kind: 'branch' | 'commits';
+  base: string;
+  tip: string;
+  label: string;
+}
+
+export interface ReviewRecord {
+  id: string;
+  file: string;
+  created: string;
+  resolved: boolean;
+  messages: string[];
+  start: number;
+  end: number;
+  branch?: string;
+  commit?: string;
+  target?: Target;
+  unsaved: boolean;
+  context: { first: number; lines: string[] };
+  flow?: ReturnType<typeof flowContext>;
+}
+
+export type Store = ReturnType<typeof recordsAt>;
+export type Checkout = Awaited<ReturnType<typeof storeFor>>;
+type ReportError = (error: unknown) => void;
 
 const threadId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
-function inside(root, file) {
+function inside(root: string, file: string) {
   const path = relative(root, file);
   return path && path !== '..' && !path.startsWith('../') && !isAbsolute(path);
 }
 
 // Resolve existing parents before mkdir can create anything in the checkout.
-async function storagePath(path) {
+async function storagePath(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {
-    if (error.code !== 'ENOENT' || dirname(path) === path) throw error;
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT' || dirname(path) === path) throw error;
     return join(await storagePath(dirname(path)), basename(path));
   }
 }
 
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-function validateTarget(target) {
+function validateTarget(target: Target | null) {
   if (target === null) return;
   if (!target || !['branch', 'commits'].includes(target.kind) ||
       ![target.base, target.tip].every(id => typeof id === 'string' && commitId.test(id)) ||
@@ -34,7 +63,7 @@ function validateTarget(target) {
 }
 
 // Replace snapshots atomically. Readers never see a partially written report.
-async function replace(dir, name, value) {
+async function replace(dir: string, name: string, value: unknown) {
   const temp = join(dir, name + '.' + randomUUID() + '.tmp');
   const handle = await open(temp, 'wx', 0o600);
   try {
@@ -47,7 +76,7 @@ async function replace(dir, name, value) {
   }
 }
 
-async function storeFor(checkout, base = join(homedir(), '.local/share/review-changes')) {
+async function storeFor(checkout: string, base = join(homedir(), '.local/share/review-changes')) {
   const root = await realpath(checkout);
   const key = createHash('sha256').update(root).digest('hex');
   if (!isAbsolute(base)) throw Error('Review storage needs an absolute path.');
@@ -57,11 +86,11 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
 
   const working = recordsAt(root, dir, null);
   async function active() {
-    let target;
+    let target: Target | null;
     try {
       target = JSON.parse(await readFile(join(dir, 'target.snapshot'), 'utf8'));
     } catch (error) {
-      if (error.code === 'ENOENT') return working;
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return working;
       throw error;
     }
     validateTarget(target);
@@ -71,14 +100,14 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
     return recordsAt(root, scoped, target);
   }
 
-  async function select(target) {
+  async function select(target: Target | null) {
     validateTarget(target);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw Error('Unsafe review directory.');
     await replace(dir, 'target.snapshot', target);
   }
 
-  async function watchTarget(refresh, report) {
+  async function watchTarget(refresh: () => void, report: ReportError) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const watcher = watch(dir, { persistent: false }, (_, name) => {
       if (!name || name === 'target.snapshot') refresh();
@@ -90,21 +119,21 @@ async function storeFor(checkout, base = join(homedir(), '.local/share/review-ch
   return { ...working, active, select, watchTarget };
 }
 
-function recordsAt(root, dir, selection) {
-  function validate(record) {
+function recordsAt(root: string, dir: string, selection: Target | null) {
+  function validate(record: ReviewRecord) {
     if (typeof record.id !== 'string' || !threadId.test(record.id) || !record.file || isAbsolute(record.file) ||
         !inside(root, join(root, record.file))) throw Error('Invalid review record.');
     return record;
   }
 
-  async function get(id) {
+  async function get(id: string) {
     if (typeof id !== 'string' || !threadId.test(id)) return;
     try {
       const record = validate(JSON.parse(await readFile(join(dir, id + '.json'), 'utf8')));
       if (record.id !== id) throw Error('Review ID mismatch.');
       return record;
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
     }
   }
 
@@ -113,7 +142,7 @@ function recordsAt(root, dir, selection) {
     try {
       names = await readdir(dir);
     } catch (error) {
-      if (error.code === 'ENOENT') return [];
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
       throw error;
     }
     const records = [];
@@ -126,7 +155,7 @@ function recordsAt(root, dir, selection) {
 
   // Reserve the temporary file before reading. A reply and a resolution must
   // not replace one another with stale snapshots from separate processes.
-  async function update(id, change) {
+  async function update(id: string, change: (current?: ReviewRecord) => ReviewRecord) {
     const target = await realpath(dir);
     if (target !== dir) throw Error('Unsafe review directory.');
     const temp = join(target, id + '.tmp');
@@ -145,7 +174,7 @@ function recordsAt(root, dir, selection) {
     }
   }
 
-  async function save(record) {
+  async function save(record: ReviewRecord) {
     validate(record);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await update(record.id, current => {
@@ -159,15 +188,18 @@ function recordsAt(root, dir, selection) {
     });
   }
 
-  async function resolve(id) {
+  async function resolve(id: string) {
     const existing = await get(id);
     if (!existing) return false;
     if (existing.resolved) return true;
-    await update(id, record => record.resolved ? record : { ...record, resolved: true });
+    await update(id, record => {
+      if (!record) throw Error('Review thread not found.');
+      return record.resolved ? record : { ...record, resolved: true };
+    });
     return true;
   }
 
-  function onResolved(notify, report) {
+  function onResolved(notify: (record: ReviewRecord) => void, report: ReportError) {
     const watcher = watch(dir, { persistent: false }, (_, name) => {
       if (!name?.endsWith('.json')) return;
       get(name.slice(0, -5)).then(record => {
@@ -178,7 +210,7 @@ function recordsAt(root, dir, selection) {
     return watcher;
   }
 
-  async function saveFlow(input) {
+  async function saveFlow(input: unknown) {
     const report = validateReport(input);
     if (report.tip !== selection?.tip || (selection && report.base !== selection.base)) {
       throw Error('Review target changed. Check review_target before publishing.');
@@ -194,7 +226,7 @@ function recordsAt(root, dir, selection) {
     try {
       return validateReport(JSON.parse(await readFile(join(dir, 'flow.snapshot'), 'utf8')));
     } catch (error) {
-      if (error.code === 'ENOENT') return null;
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
       throw error;
     }
   }
@@ -204,7 +236,7 @@ function recordsAt(root, dir, selection) {
     try {
       target = await realpath(dir);
     } catch (error) {
-      if (error.code === 'ENOENT') return false;
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
       throw error;
     }
     if (target !== dir) throw Error('Unsafe review directory.');
@@ -212,16 +244,16 @@ function recordsAt(root, dir, selection) {
       await rm(join(target, 'flow.snapshot'));
       return true;
     } catch (error) {
-      if (error.code === 'ENOENT') return false;
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
       throw error;
     }
   }
 
-  function onFlowChange(notify, report) {
+  function onFlowChange(notify: (value: FlowReport | null) => void, report: ReportError) {
     let closed = false;
-    let watcher;
+    let watcher: FSWatcher | undefined;
     let version = 0;
-    async function callback(_, name) {
+    async function callback(_?: string, name?: string | null) {
       if (closed || (name && name !== 'flow.snapshot')) return;
       const ticket = ++version;
       try {
@@ -246,4 +278,4 @@ function recordsAt(root, dir, selection) {
   return { target: selection, list, get, save, resolve, onResolved, saveFlow, loadFlow, clearFlow, onFlowChange };
 }
 
-module.exports = { storeFor };
+export { storeFor };

@@ -2,6 +2,8 @@ node_modules/
 *.vsix
 !releases/review-flow-*.vsix
 /dist/
+/out/
+.fallow/
 .DS_Store
 *.log
 .env*

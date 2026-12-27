@@ -6,7 +6,7 @@ const { mkdir, mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { dispatch } = require('../reviewServer');
-const { storeFor } = require('../src/store');
+const { storeFor } = require('../src/store.ts');
 
 test('host stdio binds all four tools to the checkout containing the session', async t => {
   const home = await mkdtemp(join(tmpdir(), 'review-host-'));

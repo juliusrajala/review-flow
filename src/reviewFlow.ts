@@ -1,25 +1,42 @@
-// Report validation and Git target checks. Native UI lives in flowView.js.
+import { isAbsolute, win32 } from 'node:path';
+import type { Snapshot } from './snapshots.ts';
 
-/**
- * @typedef {object} FlowNode
- * @property {string} symbol
- * @property {string} file Checkout-relative path.
- * @property {number} line First line, starting at 1.
- * @property {number} [endLine] Last line, inclusive. Defaults to line.
- * @property {'added'|'modified'|'removed'|'context'} change
- * @property {string} [description]
- * @property {FlowNode[]} [children] Calls in execution order.
- *
- * @typedef {{title: string, nodes: FlowNode[]}} Flow
- * @typedef {{base: string|null, tip?: string, flows: Flow[]}} FlowReport
- */
+interface FlowNode {
+  symbol: string;
+  file: string;
+  line: number;
+  endLine: number;
+  change: typeof changes[number];
+  description?: string;
+  children?: FlowNode[];
+}
 
-const { isAbsolute, win32 } = require('node:path');
+export interface FlowReport {
+  base: string | null;
+  tip?: string;
+  flows: { title: string; nodes: FlowNode[] }[];
+}
+
+export interface Call extends FlowNode {
+  id: string;
+  root: string;
+  path: string[];
+  flowTitle: string;
+  base: string | null;
+  tip?: string;
+  stale: boolean;
+  validationError?: string;
+  children: Call[];
+}
 
 const limits = { flows: 32, nodes: 256, depth: 16 };
-const changes = new Set(['added', 'modified', 'removed', 'context']);
+const changes = ['added', 'modified', 'removed', 'context'] as const;
 
-function fields(value, allowed, required, label) {
+function isLine(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 1000000;
+}
+
+function fields(value: unknown, allowed: string[], required: string[], label: string): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid ' + label + '.');
   const keys = Object.keys(value);
   if (keys.some(key => !allowed.includes(key)) || required.some(key => !keys.includes(key))) {
@@ -27,15 +44,15 @@ function fields(value, allowed, required, label) {
   }
 }
 
-function string(value, label, maximum, empty = false) {
+function string(value: unknown, label: string, maximum: number, empty = false) {
   if (typeof value !== 'string' || value.length > maximum || (!empty && !value.trim()) || /[\u0000-\u001f]/.test(value)) {
     throw Error('Invalid ' + label + '.');
   }
   return value;
 }
 
-function filePath(value) {
-  string(value, 'file', 1024);
+function filePath(input: unknown) {
+  const value = string(input, 'file', 1024);
   if (isAbsolute(value) || win32.isAbsolute(value) || value.includes('\\') ||
       /^[a-z][a-z\d+.-]*:/i.test(value) || value.split('/').some(part => !part || part === '.' || part === '..')) {
     throw Error('Invalid flow file path.');
@@ -43,28 +60,29 @@ function filePath(value) {
   return value;
 }
 
-function functionName(symbol) {
+function functionName(symbol: string) {
   const match = /^([A-Za-z_$][\w$]*)\(\)$/.exec(symbol.slice(symbol.lastIndexOf(':') + 1));
   return match?.[1];
 }
 
-function node(value, depth, count) {
+function node(value: unknown, depth: number, count: { value: number }): FlowNode {
   if (depth > limits.depth || ++count.value > limits.nodes) throw Error('Flow report is too large.');
   fields(value, ['symbol', 'file', 'line', 'endLine', 'change', 'description', 'children'],
     ['symbol', 'file', 'line', 'change'], 'flow node');
   const line = value.line;
   const endLine = value.endLine === undefined ? line : value.endLine;
-  if (!Number.isSafeInteger(line) || line < 1 || !Number.isSafeInteger(endLine) || endLine < line || endLine > 1000000) {
+  if (!isLine(line) || !isLine(endLine) || endLine < line) {
     throw Error('Invalid flow line range.');
   }
-  if (!changes.has(value.change)) throw Error('Invalid flow change type.');
+  const change = changes.find(item => item === value.change);
+  if (!change) throw Error('Invalid flow change type.');
   const file = filePath(value.file);
   const symbol = string(value.symbol, 'symbol', 300);
   const name = functionName(symbol);
   if (!name || symbol !== file + ':' + name + '()') {
     throw Error('Use file.js:function() with the same file as the node.');
   }
-  const result = { symbol, file, line, endLine, change: value.change };
+  const result: FlowNode = { symbol, file, line, endLine, change };
   if (value.description !== undefined) result.description = string(value.description, 'description', 2000, true);
   if (value.children !== undefined) {
     if (!Array.isArray(value.children)) throw Error('Invalid flow children.');
@@ -74,13 +92,13 @@ function node(value, depth, count) {
 }
 
 // MCP: validate the entire report before replacing the previous one.
-function validateReport(input) {
+function validateReport(input: unknown): FlowReport {
   fields(input, ['base', 'tip', 'flows'], ['base', 'flows'], 'flow report');
-  if (input.base !== null) string(input.base, 'base', 128);
+  const base = input.base === null ? null : string(input.base, 'base', 128);
   if (!Array.isArray(input.flows) || input.flows.length > limits.flows) throw Error('Invalid flow list.');
   const count = { value: 0 };
   return {
-    base: input.base,
+    base,
     ...(input.tip === undefined ? {} : { tip: string(input.tip, 'tip', 64) }),
     flows: input.flows.map(flow => {
       fields(flow, ['title', 'nodes'], ['title', 'nodes'], 'flow');
@@ -91,14 +109,14 @@ function validateReport(input) {
 }
 
 // UI: match agent claims to the current Git snapshot, not the other way around.
-function buildFlowTree(report, snapshot, contentStale = false) {
+function buildFlowTree(report: FlowReport | null, snapshot: Snapshot, contentStale = false) {
   const head = snapshot?.head ?? null;
   const baseStale = !!report && (contentStale || report.base !== head || report.tip !== snapshot.target?.tip);
-  const calls = new Set();
+  const calls = new Set<Call>();
   const prefix = snapshot.rootPath + ':' + (snapshot.target ? head + ':' + snapshot.target.tip + ':' : '');
-  function convert(node, path, occurrence) {
-    const item = { ...node, id: prefix + occurrence.join('.'), root: snapshot.rootPath, path: [...path, node.symbol],
-      flowTitle: path[0], base: report.base, tip: report.tip, stale: baseStale };
+  function convert(node: FlowNode, path: string[], occurrence: number[]): Call {
+    const item: Call = { ...node, children: [], id: prefix + occurrence.join('.'), root: snapshot.rootPath, path: [...path, node.symbol],
+      flowTitle: path[0], base: report?.base ?? null, tip: report?.tip, stale: baseStale };
     calls.add(item);
     item.children = (node.children ?? []).map((child, index) => convert(child, item.path, [...occurrence, index]));
     return item;
@@ -110,7 +128,7 @@ function buildFlowTree(report, snapshot, contentStale = false) {
   return { flows, calls, stale: baseStale };
 }
 
-function flowContext(node) {
+function flowContext(node: Call) {
   return {
     title: node.flowTitle,
     callPath: node.path.slice(1).join(' → '),
@@ -121,4 +139,4 @@ function flowContext(node) {
   };
 }
 
-module.exports = { validateReport, buildFlowTree, functionName, flowContext };
+export { validateReport, buildFlowTree, functionName, flowContext };

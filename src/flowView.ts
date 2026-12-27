@@ -1,14 +1,40 @@
-const { basename, join } = require('node:path');
-const { labelFor } = require('./targets');
-const { buildFlowTree, flowContext, functionName } = require('./reviewFlow');
-const { openFlowNode, resolveFlowTarget } = require('./multiDiff');
+import { basename, join } from 'node:path';
+import type { ExtensionContext, TreeDataProvider } from 'vscode';
+import type { Git } from './git.ts';
+import type { Snapshot, Snapshots } from './snapshots.ts';
+import type { Call, FlowReport } from './reviewFlow.ts';
+import type { Comments } from './comments.ts';
+import { labelFor } from './targets.ts';
+import { buildFlowTree, flowContext, functionName } from './reviewFlow.ts';
+import { openFlowNode, resolveFlowTarget } from './multiDiff.ts';
+
+type Row = Call | {
+  id: string;
+  title: string;
+  kind?: 'repository';
+  tooltip?: string;
+  stale?: boolean;
+  children?: Row[];
+};
+
+interface State {
+  snapshot: Snapshot;
+  flows: ReturnType<typeof buildFlowTree>['flows'];
+  calls?: Set<Call>;
+  report?: FlowReport | null;
+  rendered?: FlowReport | null;
+  renderedReport?: string;
+  head?: string | null;
+  error?: boolean;
+  watcher?: { close(): void };
+}
 
 const markers = { added: '+ ', modified: '~ ', removed: '− ', context: '' };
 
 // Only create VS Code items for rows that the native tree requests.
-function treeItem(row, vscode) {
+function treeItem(row: Row, vscode: typeof import('vscode')) {
   const { Expanded, Collapsed, None } = vscode.TreeItemCollapsibleState;
-  if (!row.symbol) {
+  if (!('symbol' in row)) {
     const item = new vscode.TreeItem(row.title, row.children?.length ? Expanded : None);
     item.id = row.id;
     item.tooltip = row.tooltip;
@@ -40,13 +66,13 @@ function treeItem(row, vscode) {
   return item;
 }
 
-function registerFlowView(context, vscode, git, snapshots, comments) {
-  const changed = new vscode.EventEmitter();
-  const states = new Map();
-  const fingerprintBaselines = new Map();
-  let unsubscribe;
+function registerFlowView(context: ExtensionContext, vscode: typeof import('vscode'), git: Git, snapshots: Snapshots, comments: Comments) {
+  const changed = new vscode.EventEmitter<void>();
+  const states = new Map<string, State>();
+  const fingerprintBaselines = new Map<string, Map<string, string | null>>();
+  let unsubscribe: (() => void) | undefined;
   let navigation = 0;
-  const reportError = error => vscode.window.showErrorMessage('Review Flow: ' + error.message);
+  const reportError = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error)));
 
   function staleStates() {
     return [...states].filter(([, state]) => state.flows.some(flow => flow.stale));
@@ -56,7 +82,7 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
     vscode.commands.executeCommand('setContext', 'reviewFlow.hasStaleReport', staleStates().length > 0);
   }
 
-  function update(state, snapshot) {
+  function update(state: State, snapshot: Snapshot) {
     // Git status runs frequently. Reuse the tree until the report or target changes.
     if (state.report === undefined || snapshot.error === undefined) return;
     const fingerprints = snapshot.fingerprints;
@@ -81,7 +107,7 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
     updateClearAction();
   }
 
-  function subscribe(entries) {
+  function subscribe(entries: Map<string, Snapshot>) {
     const single = entries.size === 1 ? entries.values().next().value : undefined;
     const description = single?.target ? labelFor(single.target) : undefined;
     if (tree.description !== description) tree.description = description;
@@ -103,9 +129,9 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
         changed.fire();
         continue;
       }
-      const state = { flows: [], snapshot };
+      const state: State = { flows: [], snapshot };
       states.set(root, state);
-      const report = error => {
+      const report = (error: unknown) => {
         if (states.get(root) !== state) return;
         state.report = null;
         update(state, snapshot);
@@ -121,9 +147,9 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
     updateClearAction();
   }
 
-  function roots() {
+  function roots(): Row[] {
     if (!states.size) return snapshots.entries.size ? [] : [{ id: 'empty', title: 'No Git checkout is open.' }];
-    const rows = [];
+    const rows: Row[] = [];
     for (const [root, state] of states) {
       if (state.error) rows.push({ id: 'error:' + root, title: `Cannot load Git changes for ${basename(root)}.` });
       else if (states.size === 1) rows.push(...state.flows);
@@ -134,25 +160,25 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
     return [{ id: 'empty', title: 'No Review Flow report', tooltip: 'Ask the agent to publish a report with review_publish_flow.' }];
   }
 
-  function current(row) {
+  function current(row: Call) {
     const state = states.get(row?.root);
     const snapshot = snapshots.entries.get(row?.root);
     if (!snapshot || snapshot.error || !state?.calls?.has(row)) throw Error('The review changed. Select the call again.');
     return snapshot;
   }
 
-  function setWarning(row, error) {
-    row.validationError = error.message ?? String(error);
+  function setWarning(row: Call, error: unknown) {
+    row.validationError = error instanceof Error ? error.message : String(error);
     changed.fire();
   }
 
-  function clearWarning(row) {
+  function clearWarning(row: Call) {
     if (!row.validationError) return;
     delete row.validationError;
     changed.fire();
   }
 
-  async function targetFor(row) {
+  async function targetFor(row: Call) {
     try {
       const target = await resolveFlowTarget(row, current(row), git, vscode);
       clearWarning(row);
@@ -163,13 +189,13 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
     }
   }
 
-  async function open(row) {
+  async function open(row: Call) {
     // A symbol provider can finish after the user selects a different call.
     const request = ++navigation;
     try {
       const snapshot = current(row);
       await openFlowNode(row, snapshot, git, vscode, () =>
-        request === navigation && states.get(row.root)?.calls?.has(row));
+        request === navigation && !!states.get(row.root)?.calls?.has(row));
       clearWarning(row);
     } catch (error) {
       setWarning(row, error);
@@ -192,13 +218,13 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
     if (!selected) return;
     const [root, state] = selected;
     const snapshot = snapshots.entries.get(root);
-    if (states.get(root) !== state || snapshot !== state.snapshot || !state.flows.some(flow => flow.stale)) {
+    if (states.get(root) !== state || !snapshot?.store || snapshot !== state.snapshot || !state.flows.some(flow => flow.stale)) {
       throw Error('The review changed. Try again.');
     }
     await snapshot.store.clearFlow();
   }
 
-  async function comment(row) {
+  async function comment(row: Call) {
     await targetFor(row);
     let text = await vscode.window.showInputBox({ prompt: 'Comment on ' + row.symbol, placeHolder: 'Local review comment' });
     for (let attempt = 0; text?.trim() && attempt < 2; attempt++) {
@@ -226,18 +252,18 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
     fingerprintBaselines.clear();
     updateClearAction();
   }
-  function visibility({ visible }) {
+  function visibility({ visible }: { visible: boolean }) {
     if (!visible) return stop();
     unsubscribe ??= snapshots.subscribe(subscribe);
   }
-  const provider = {
+  const provider: TreeDataProvider<Row> = {
     onDidChangeTreeData: changed.event,
     getTreeItem: row => treeItem(row, vscode),
     getChildren: row => row ? row.children ?? [] : roots()
   };
   const tree = vscode.window.createTreeView('local.reviewFlow', { treeDataProvider: provider, showCollapseAll: true });
-  const command = (name, action) => vscode.commands.registerCommand(name, async row => {
-    try { await action(row); } catch (error) { vscode.window.showWarningMessage('Review Flow: ' + error.message); }
+  const command = (name: string, action: (row: Call) => Promise<unknown>) => vscode.commands.registerCommand(name, async row => {
+    try { await action(row); } catch (error) { vscode.window.showWarningMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error))); }
   });
   context.subscriptions.push(tree, tree.onDidChangeVisibility(visibility), { dispose: stop }, changed,
     command('reviewFlow.open', open),
@@ -248,4 +274,4 @@ function registerFlowView(context, vscode, git, snapshots, comments) {
   return { provider };
 }
 
-module.exports = { registerFlowView };
+export { registerFlowView };

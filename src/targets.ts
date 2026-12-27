@@ -1,30 +1,47 @@
-const { basename } = require('node:path');
-const { storeFor } = require('./store');
+import type { FSWatcher } from 'node:fs';
+import { basename } from 'node:path';
+import type { ExtensionContext, QuickPickItem, Uri } from 'vscode';
+import type { Git, Ref, Repository } from './git.ts';
+import type { Checkout, Store, Target } from './store.ts';
+import { storeFor } from './store.ts';
 
-function labelFor(target) {
+interface State {
+  version: number;
+  ready: Promise<void>;
+  initialized?: boolean;
+  checkout?: Checkout;
+  store?: Store;
+  watcher?: FSWatcher;
+  refresh?: () => Promise<void>;
+}
+
+export type Targets = ReturnType<typeof registerTargets>;
+
+function labelFor(target?: Target | null) {
   return target ? target.label + ' · ' + target.tip.slice(0, 8) : 'Working Tree';
 }
 
-function targetFragment(target) {
+function targetFragment(target?: Target | null) {
   return target ? 'review-' + target.base + '-' + target.tip : '';
 }
 
 // The same tip may appear in multiple reviews. Give each pair its own
 // editor URI so an old tab cannot post a draft to a different comparison.
-function tipUri(git, file, target) {
+function tipUri(git: Git, file: Uri, target: Target) {
   return git.toGitUri(file, target.tip).with({ fragment: targetFragment(target) });
 }
 
-async function revision(vscode, repo, refs, title) {
+async function revision(vscode: typeof import('vscode'), repo: Repository, refs: Ref[], title: string) {
   const head = repo.state.HEAD;
-  const items = [{ label: 'Enter commit ID…' }];
+  const items: (QuickPickItem & { hash?: string })[] = [{ label: 'Enter commit ID…' }];
   if (head?.commit) items.unshift({ label: 'HEAD', description: head.name, hash: head.commit });
   for (const ref of refs) {
     if (!ref.name || !ref.commit || ref.type > 1) continue;
     items.push({ label: ref.name, description: (ref.type === 1 ? 'remote · ' : '') + ref.commit.slice(0, 8), hash: ref.commit });
   }
   const picked = await vscode.window.showQuickPick(items, { title, matchOnDescription: true });
-  if (!picked || picked.hash) return picked;
+  if (!picked) return;
+  if (picked.hash) return { label: picked.label, hash: picked.hash };
   const hash = await vscode.window.showInputBox({
     title, prompt: 'Enter a local commit ID',
     validateInput: value => /^[0-9a-f]{7,64}$/i.test(value) ? undefined : 'Enter 7–64 hexadecimal digits.'
@@ -34,8 +51,8 @@ async function revision(vscode, repo, refs, title) {
   return { label: commit.hash.slice(0, 8), hash: commit.hash };
 }
 
-async function pickTarget(vscode, repo, current) {
-  const option = await vscode.window.showQuickPick([
+async function pickTarget(vscode: typeof import('vscode'), repo: Repository, current?: Target | null): Promise<Target | null | undefined> {
+  const option = await vscode.window.showQuickPick<QuickPickItem & { mode?: Target['kind'] }>([
     { label: 'Working Tree', description: 'HEAD and local changes' },
     { label: 'Compare Branches', mode: 'branch', description: 'Changes since the common ancestor' },
     { label: 'Compare Commits', mode: 'commits', description: 'Direct comparison of two revisions' }
@@ -54,19 +71,19 @@ async function pickTarget(vscode, repo, current) {
 }
 
 // The checkout owns the selection. Other windows and running agents see the same pair.
-function registerTargets(context, vscode, git) {
-  const states = new Map();
-  const changed = new vscode.EventEmitter();
-  const report = error => vscode.window.showErrorMessage('Review Flow: ' + (error.message ?? error));
+function registerTargets(context: ExtensionContext, vscode: typeof import('vscode'), git: Git) {
+  const states = new Map<string, State>();
+  const changed = new vscode.EventEmitter<Repository>();
+  const report = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error)));
 
-  function open(repo) {
+  function open(repo: Repository) {
     const root = repo.rootUri.fsPath;
     if (repo.rootUri.scheme !== 'file' || states.has(root)) return;
-    const state = { version: 0 };
+    const state: State = { version: 0, ready: Promise.resolve() };
     states.set(root, state);
     async function refresh() {
       const version = ++state.version;
-      const store = await state.checkout.active();
+      const store = await state.checkout!.active();
       if (states.get(root) !== state || version !== state.version) return;
       if (state.store && JSON.stringify(store.target) === JSON.stringify(state.store.target)) return;
       state.store = store;
@@ -79,7 +96,7 @@ function registerTargets(context, vscode, git) {
         state.ready = refresh();
         state.ready.catch(report);
       }, report);
-      if (states.get(root) !== state) return watcher.close();
+      if (states.get(root) !== state) { watcher.close(); return; }
       state.watcher = watcher;
       state.refresh = refresh;
       await refresh();
@@ -87,13 +104,13 @@ function registerTargets(context, vscode, git) {
     state.ready.finally(() => { state.initialized = true; }).catch(report);
   }
 
-  function close(repo) {
+  function close(repo: Repository) {
     const root = repo.rootUri.fsPath;
     states.get(root)?.watcher?.close();
     states.delete(root);
   }
 
-  async function get(root) {
+  async function get(root: string) {
     const state = states.get(root);
     if (!state) throw Error('Open the Git checkout first.');
     let pending;
@@ -105,7 +122,7 @@ function registerTargets(context, vscode, git) {
     return state.store;
   }
 
-  async function choose(root) {
+  async function choose(root?: string) {
     const repos = git.repositories.filter(repo => repo.rootUri.scheme === 'file');
     let repo = repos.find(repo => repo.rootUri.fsPath === root);
     if (!repos.length) throw Error('Open a Git checkout first.');
@@ -123,7 +140,7 @@ function registerTargets(context, vscode, git) {
     if (!state.refresh) throw Error('Review storage unavailable.');
     const target = await pickTarget(vscode, repo, state.store?.target);
     if (target === undefined || states.get(path) !== state) return;
-    await state.checkout.select(target);
+    await state.checkout!.select(target);
     state.ready = state.refresh();
     await state.ready;
   }
@@ -135,7 +152,7 @@ function registerTargets(context, vscode, git) {
       states.clear();
     } });
   git.repositories.forEach(open);
-  return { get, onChange: changed.event, current: root => states.get(root)?.store };
+  return { get, onChange: changed.event, current: (root: string) => states.get(root)?.store };
 }
 
-module.exports = { targetFragment, tipUri, labelFor, pickTarget, registerTargets };
+export { targetFragment, tipUri, labelFor, pickTarget, registerTargets };

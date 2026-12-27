@@ -1,0 +1,4 @@
+{
+  "ignoreDependencies": ["vscode"],
+  "entry": ["src/extension.ts", "media/tree.ts", "media/tree.css", "cli.js", "reviewServer.js"]
+}

@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const { mkdtemp, rm, writeFile, symlink } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { review } = require('../src/review');
+const { review } = require('../src/review.ts');
 
 test('icon lookup prefers exact names, compound extensions and named folders', () => {
-  const { iconKeys } = require('../src/icons');
+  const { iconKeys } = require('../src/icons.ts');
   const theme = {
     file: 'file', fileNames: { 'package.json': 'package' },
     fileExtensions: { json: 'json', 'test.js': 'test', js: 'js' },
@@ -43,8 +43,8 @@ test('one comparison covers all tracked files and nested totals', async () => {
   assert.equal(src.children.get('lib/').removed, 3);
   assert.equal(src.children.get('b').badge, 'D');
   const files = new Map();
-  require('../src/snapshots').collect(root, files);
-  const tree = require('../src/extension').serialize(root, '/repo');
+  require('../src/snapshots.ts').collect(root, files);
+  const tree = require('../src/extension.ts').serialize(root, '/repo');
   const [lib, b] = tree.children[0].children;
   assert.equal(lib.children[0].id, '/repo/src/lib/a');
   assert.equal(b.badge, 'D');
@@ -92,7 +92,7 @@ test('both views share one comparison and release it after the last unsubscribe'
   };
   repo.diffBetweenWithStats2 = async () => { comparisons++; return []; };
   const disposable = { dispose() {} };
-  const snapshots = require('../src/snapshots').createSnapshots({
+  const snapshots = require('../src/snapshots.ts').createSnapshots({
     repositories: [repo], onDidOpenRepository: () => disposable, onDidCloseRepository: () => disposable
   });
   t.after(() => snapshots.dispose());
@@ -127,7 +127,7 @@ test('manual refresh updates Git status and keeps a click during a scan', async 
     { name: 'third', children: new Map() }
   ];
   let calls = 0;
-  const snapshots = require('../src/snapshots').createSnapshots({
+  const snapshots = require('../src/snapshots.ts').createSnapshots({
     repositories: [repo], onDidOpenRepository: () => ({ dispose() {} }), onDidCloseRepository: () => ({ dispose() {} })
   }, async () => {
     calls++;
@@ -160,7 +160,7 @@ test('manual refresh retains a Git event raised by the status request', async t 
   repo.state.onDidChange = fn => { change = fn; return { dispose() {} }; };
   repo.status = async () => change();
   let calls = 0;
-  const snapshots = require('../src/snapshots').createSnapshots({
+  const snapshots = require('../src/snapshots.ts').createSnapshots({
     repositories: [repo], onDidOpenRepository: () => ({ dispose() {} }), onDidCloseRepository: () => ({ dispose() {} })
   }, async () => {
     calls++;
@@ -184,13 +184,13 @@ test('refresh changes command awaits snapshots and reports failures', async t =>
     window: { showErrorMessage(message) { error = message; } }
   };
   let refreshed = false;
-  const registration = require('../src/extension').refreshCommand(vscode, {
+  const registration = require('../src/extension.ts').refreshCommand(vscode, {
     refresh: async () => { refreshed = true; }
   });
   assert.equal(registration, disposable);
   await command();
   assert.equal(refreshed, true);
-  require('../src/extension').refreshCommand(vscode, { refresh: async () => { throw Error('Unavailable'); } });
+  require('../src/extension.ts').refreshCommand(vscode, { refresh: async () => { throw Error('Unavailable'); } });
   await command();
   assert.equal(error, 'Review Flow: Unavailable');
 });
@@ -216,7 +216,7 @@ test('collapse command uses the resolved Review Changes view', async t => {
     window: { onDidChangeActiveTextEditor: () => disposable },
     commands: { registerCommand() { return disposable; } }
   };
-  const changes = require('../src/extension').register(view, git, vscode);
+  const changes = require('../src/extension.ts').register(view, git, vscode);
   changes.collapseAll();
   assert.deepEqual(message, { type: 'collapseAll' });
   message = undefined;
@@ -268,7 +268,7 @@ test('hidden view does not scan; bursts merge; hiding drops pending work', async
     onDidCloseRepository(fn) { close = fn; return disposable; }
   };
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  require('../src/extension').register(view, git, {
+  require('../src/extension.ts').register(view, git, {
     workspace: {
       getConfiguration: () => ({ get: () => showFolders }),
       onDidChangeConfiguration(fn) { configure = fn; return disposable; }

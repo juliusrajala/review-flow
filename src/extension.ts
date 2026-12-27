@@ -1,13 +1,40 @@
-const { randomBytes } = require('node:crypto');
-const { loadIcons } = require('./icons');
-const { openReview } = require('./multiDiff');
-const { registerTargets, labelFor, targetFragment } = require('./targets');
-const { createSnapshots } = require('./snapshots');
-const { registerFlowView } = require('./flowView');
+import { randomBytes } from 'node:crypto';
+import type { ExtensionContext, TextEditor, WebviewView } from 'vscode';
+import type { Git } from './git.ts';
+import type { Badge, FileNode, Folder } from './review.ts';
+import type { Icons } from './icons.ts';
+import type { Snapshot, Snapshots } from './snapshots.ts';
+import { registerComments, type Comments } from './comments.ts';
+import { loadIcons } from './icons.ts';
+import { openReview } from './multiDiff.ts';
+import { registerTargets, labelFor, targetFragment } from './targets.ts';
+import { createSnapshots } from './snapshots.ts';
+import { registerFlowView } from './flowView.ts';
 
-function serialize(node, id, icons, root = true) {
+export interface TreeRow {
+  id: string;
+  name: string;
+  added?: number;
+  removed: number;
+  skipped?: number;
+  badge?: Badge;
+  icons?: ReturnType<Icons>;
+  children?: TreeRow[];
+  threads?: number;
+}
+
+export interface Entry extends Pick<Snapshot, 'files' | 'target' | 'error'> {
+  tree?: TreeRow;
+  rootName?: string;
+}
+
+export type TreeAction = { type: 'ready' } | {
+  type: 'open'; root: string; id: string; singleFile: boolean; base?: string; tip?: string;
+};
+
+function serialize(node: FileNode | Folder, id: string, icons?: Icons, root = true): TreeRow {
   const { name, added, removed, skipped, badge } = node;
-  const row = { id, name, added, removed, skipped, badge };
+  const row: TreeRow = { id, name, added, removed, skipped, badge };
   if (icons) row.icons = icons(name, !!node.children, root);
   if (node.children) {
     row.children = Array.from(node.children, ([key, child]) =>
@@ -16,35 +43,37 @@ function serialize(node, id, icons, root = true) {
   return row;
 }
 
-function refreshCommand(vscode, snapshots) {
+function refreshCommand(vscode: typeof import('vscode'), snapshots: Snapshots) {
   return vscode.commands.registerCommand('reviewFlow.refreshChanges', async () => {
     try {
       await snapshots.refresh();
     } catch (error) {
-      vscode.window.showErrorMessage('Review Flow: ' + (error.message ?? error));
+      vscode.window.showErrorMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error)));
     }
   });
 }
 
-function activate(context) {
-  const vscode = require('vscode');
-  const git = vscode.extensions.getExtension('vscode.git').exports.getAPI(1);
+function activate(context: ExtensionContext) {
+  const vscode: typeof import('vscode') = require('vscode');
+  const git = vscode.extensions.getExtension<{ getAPI(version: 1): Git }>('vscode.git')!.exports.getAPI(1);
   const targets = registerTargets(context, vscode, git);
   const snapshots = createSnapshots(git, undefined, targets);
-  const comments = require('./comments').registerComments(context, vscode, git, targets);
-  let collapseChanges;
+  const comments = registerComments(context, vscode, git, targets);
+  let collapseChanges: (() => void) | undefined;
   context.subscriptions.push(snapshots, refreshCommand(vscode, snapshots),
     vscode.commands.registerCommand('reviewFlow.collapseAll', () => collapseChanges?.()));
   registerFlowView(context, vscode, git, snapshots, comments);
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
+  const scripts = vscode.Uri.joinPath(context.extensionUri, 'out', 'media');
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('local.reviewChanges', {
     async resolveWebviewView(view, context, token) {
       const web = view.webview;
-      web.options = { enableScripts: true, localResourceRoots: [media] };
-      const asset = name => web.asWebviewUri(vscode.Uri.joinPath(media, name));
+      web.options = { enableScripts: true, localResourceRoots: [media, scripts] };
+      const asset = (name: string, dir = media) => web.asWebviewUri(vscode.Uri.joinPath(dir, name));
       const nonce = randomBytes(16).toString('hex');
       const icons = await loadIcons(vscode, web, media).catch(error => {
         console.warn('Review Flow: icon theme unavailable', error);
+        return undefined;
       });
       if (token.isCancellationRequested) return;
       const changes = register(view, git, vscode, icons, comments, snapshots);
@@ -57,27 +86,27 @@ function activate(context) {
 </head><body>
 <div id="message" role="status"></div>
 <div id="tree" role="tree" aria-label="Review Changes"></div>
-<script nonce="${nonce}" src="${asset('tree.js')}"></script>
+<script nonce="${nonce}" src="${asset('tree.js', scripts)}"></script>
 </body></html>`;
     }
   }));
 }
 
-function countThreads(row, counts) {
+function countThreads(row: TreeRow, counts: Map<string, number>): number {
   row.threads = row.children
     ? row.children.reduce((sum, child) => sum + countThreads(child, counts), 0)
     : counts.get(row.id) ?? 0;
   return row.threads;
 }
 
-function register(view, git, vscode, icons, comments, sharedSnapshots) {
+function register(view: WebviewView, git: Git, vscode: typeof import('vscode'), icons?: Icons, comments?: Comments, sharedSnapshots?: Snapshots) {
   const snapshots = sharedSnapshots ?? createSnapshots(git);
-  const entries = new Map();
+  const entries = new Map<string, Entry>();
   let ready = false;
-  let lastActive;
-  let unsubscribe;
+  let lastActive: string | undefined;
+  let unsubscribe: (() => void) | undefined;
 
-  function follow(editor) {
+  function follow(editor?: TextEditor) {
     if (!ready || !view.visible) return;
     const uri = editor?.document.uri;
     if (!uri || !['file', 'git'].includes(uri.scheme)) return;
@@ -104,7 +133,7 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
     if (!ready || !view.visible) return;
     const all = [...entries.values()];
     if (all.some(entry => entry.error === undefined)) return;
-    const roots = all.map(e => e.tree).filter(Boolean);
+    const roots = all.map(e => e.tree).filter(row => row !== undefined);
     const error = all.some(e => e.error);
     if (comments) for (const root of roots) countThreads(root, comments.counts);
     const showFolderIndicators = vscode.workspace.getConfiguration('reviewFlow').get('showFolderIndicators', false);
@@ -115,7 +144,7 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
     follow(vscode.window.activeTextEditor);
   }
 
-  function update(shared) {
+  function update(shared: Map<string, Snapshot>) {
     for (const path of entries.keys()) if (!shared.has(path)) entries.delete(path);
     for (const [path, { root, files, error, target }] of shared) {
       if (files && entries.get(path)?.files === files) continue;
@@ -135,7 +164,7 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
     entries.clear();
     lastActive = undefined;
   }
-  function receive(message) {
+  function receive(message: TreeAction) {
     if (message?.type === 'ready') {
       ready = true;
       lastActive = undefined;
@@ -164,4 +193,4 @@ function register(view, git, vscode, icons, comments, sharedSnapshots) {
   } };
 }
 
-module.exports = { activate, register, refreshCommand, serialize };
+export { activate, register, refreshCommand, serialize };

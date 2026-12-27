@@ -1,6 +1,26 @@
-const { review } = require('./review');
+import type { Disposable } from 'vscode';
+import type { Git, Repository } from './git.ts';
+import type { FileNode, Folder } from './review.ts';
+import type { Store, Target } from './store.ts';
+import type { Targets } from './targets.ts';
+import { review } from './review.ts';
 
-function collect(node, files) {
+export interface Snapshot extends Disposable {
+  rootPath: string;
+  head: string | null;
+  root?: Folder;
+  files?: Map<string, FileNode>;
+  error?: boolean;
+  fingerprints?: Map<string, string | null>;
+  target?: Target | null;
+  store?: Store;
+  refresh?: () => Promise<void>;
+}
+
+export type Snapshots = ReturnType<typeof createSnapshots>;
+type Listener = (entries: Map<string, Snapshot>) => void;
+
+function collect(node: Folder | FileNode, files: Map<string, FileNode>) {
   if (node.children) {
     // Both views must open the same ordered list to reuse the multi-diff tab.
     node.children = new Map([...node.children].sort(([, a], [, b]) =>
@@ -12,22 +32,25 @@ function collect(node, files) {
 }
 
 // Both views subscribe to these raw Git snapshots. Webview icons stay local.
-function createSnapshots(git, load = review, targets) {
-  const entries = new Map();
-  const listeners = new Set();
+function createSnapshots(git: Git, load = review, targets?: Targets) {
+  const entries = new Map<string, Snapshot>();
+  const listeners = new Set<Listener>();
   let disposed = false;
 
   function notify() {
     for (const listener of [...listeners]) listener(entries);
   }
 
-  function watch(repo) {
+  function watch(repo: Repository) {
     if (disposed || !listeners.size || repo.rootUri.scheme !== 'file') return;
     const path = repo.rootUri.fsPath;
     if (entries.has(path)) return;
     const controller = new AbortController();
-    let timer, listener, current, requested = false, manual = false, started = false;
-    const entry = { rootPath: path, root: undefined, files: undefined, error: undefined, head: null, dispose() {
+    let timer: NodeJS.Timeout | undefined;
+    let listener: Disposable | undefined;
+    let current: Promise<void> | undefined;
+    let requested = false, manual = false, started = false;
+    const entry: Snapshot = { rootPath: path, root: undefined, files: undefined, error: undefined, head: null, dispose() {
       controller.abort();
       clearTimeout(timer);
       listener?.dispose();
@@ -65,7 +88,7 @@ function createSnapshots(git, load = review, targets) {
             const head = entry.target?.base ?? repo.state.HEAD?.commit ?? null;
             const root = await load(repo, controller.signal, entry.target);
             if (controller.signal.aborted) return;
-            const files = new Map();
+            const files = new Map<string, FileNode>();
             collect(root, files);
             entry.root = root;
             entry.files = files;
@@ -86,7 +109,7 @@ function createSnapshots(git, load = review, targets) {
       return current;
     }
     entry.refresh = () => refresh(true);
-    function start(store) {
+    function start(store?: Store) {
       if (controller.signal.aborted) return;
       entry.store = store;
       entry.target = store?.target;
@@ -103,7 +126,7 @@ function createSnapshots(git, load = review, targets) {
     });
   }
 
-  function close(repo) {
+  function close(repo: Repository) {
     if (repo.rootUri.scheme !== 'file') return;
     const path = repo.rootUri.fsPath;
     entries.get(path)?.dispose();
@@ -116,7 +139,7 @@ function createSnapshots(git, load = review, targets) {
     entries.clear();
   }
 
-  function subscribe(listener) {
+  function subscribe(listener: Listener) {
     listeners.add(listener);
     if (listeners.size === 1) git.repositories.forEach(watch);
     listener(entries);
@@ -152,4 +175,4 @@ function createSnapshots(git, load = review, targets) {
   } };
 }
 
-module.exports = { createSnapshots, collect };
+export { createSnapshots, collect };

@@ -1,22 +1,42 @@
-const { createHash } = require('node:crypto');
-const { realpath } = require('node:fs/promises');
-const { basename, isAbsolute, relative, resolve } = require('node:path');
-const { tipUri } = require('./targets');
-const { functionName } = require('./reviewFlow');
+import { createHash } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import { basename, isAbsolute, relative, resolve } from 'node:path';
+import type { Range, Uri } from 'vscode';
+import type { Git } from './git.ts';
+import type { Entry, TreeAction } from './extension.ts';
+import type { Snapshot } from './snapshots.ts';
+import type { Call } from './reviewFlow.ts';
+import type { FileNode } from './review.ts';
+import { tipUri } from './targets.ts';
+import { functionName } from './reviewFlow.ts';
 
-function modifiedUri(node, git) {
+type VSCode = typeof import('vscode');
+type Files = Map<string, FileNode>;
+interface Diff {
+  title: string;
+  resources: ReturnType<typeof resource>[];
+  multiDiffSourceUri: Uri;
+}
+interface SymbolInfo {
+  name: string;
+  range?: Range;
+  location?: { range: Range };
+  children?: SymbolInfo[];
+}
+
+function modifiedUri(node: FileNode, git: Git) {
   return node.target ? tipUri(git, node.change.uri, node.target) : node.change.uri;
 }
 
-function resource(node, git) {
+function resource(node: FileNode, git: Git): { originalUri?: Uri; modifiedUri?: Uri } {
   const { uri, originalUri } = node.change;
   if (node.badge === 'U' || node.badge === 'A') return { modifiedUri: modifiedUri(node, git) };
-  const original = git.toGitUri(originalUri ?? uri, node.head);
+  const original = git.toGitUri(originalUri ?? uri, node.head!);
   if (node.badge === 'D') return { originalUri: original };
   return { originalUri: original, modifiedUri: modifiedUri(node, git) };
 }
 
-function single(node, git, vscode, range) {
+function single(node: FileNode, git: Git, vscode: VSCode, range?: Range) {
   const { originalUri, modifiedUri } = resource(node, git);
   const options = range ? [{ selection: range }] : [];
   if (!originalUri || !modifiedUri) return vscode.commands.executeCommand('vscode.open', modifiedUri ?? originalUri, ...options);
@@ -25,11 +45,12 @@ function single(node, git, vscode, range) {
 }
 
 // A Git refresh replaces the file map. Do not retain old snapshots.
-const snapshots = new WeakMap();
+const snapshots = new WeakMap<Files, Diff>();
 
-function buildDiff(root, files, scope, git, vscode, deletion) {
+function buildDiff(root: string, files: Files, scope: string, git: Git, vscode: VSCode, deletion?: FileNode): Diff {
   const full = scope === root && !deletion;
-  if (full && snapshots.has(files)) return snapshots.get(files);
+  const cached = full && snapshots.get(files);
+  if (cached) return cached;
   const prefix = scope.endsWith('/') ? scope : scope + '/';
   const resources = [];
   for (const [path, node] of files) {
@@ -50,18 +71,18 @@ function buildDiff(root, files, scope, git, vscode, deletion) {
 }
 
 // This internal command takes a one-based Monaco range, not a vscode.Range.
-function editorRange(range) {
+function editorRange(range: Range) {
   return {
     startLineNumber: range.start.line + 1, startColumn: (range.start.character ?? 0) + 1,
     endLineNumber: range.end.line + 1, endColumn: (range.end.character ?? 0) + 1
   };
 }
 
-async function openDiff(root, files, scope, node, git, vscode, range) {
+async function openDiff(root: string, files: Files, scope: string, node: FileNode | undefined, git: Git, vscode: VSCode, range?: Range) {
   const deletion = node?.badge === 'D' ? node : undefined;
   const diff = buildDiff(root, files, scope, git, vscode, deletion);
   if (!diff.resources.length) return;
-  const reveal = node && !deletion ? { modifiedUri: modifiedUri(node, git) } : undefined;
+  const reveal: { modifiedUri: Uri; range?: ReturnType<typeof editorRange> } | undefined = node && !deletion ? { modifiedUri: modifiedUri(node, git) } : undefined;
   if (range && reveal) reveal.range = editorRange(range);
   let result;
   try {
@@ -82,10 +103,10 @@ async function openDiff(root, files, scope, node, git, vscode, range) {
   return result;
 }
 
-async function openReview(entries, { id, root, singleFile }, git, vscode) {
+async function openReview(entries: Map<string, Entry>, { id, root, singleFile }: Extract<TreeAction, { type: 'open' }>, git: Git, vscode: VSCode) {
   if (typeof id !== 'string') return;
   for (const entry of entries.values()) {
-    if (!entry.tree || entry.tree.id !== root) continue;
+    if (!entry.files || !entry.tree || entry.tree.id !== root) continue;
     const node = entry.files.get(id);
     if (singleFile && node) return single(node, git, vscode);
     if (!node && id !== root && !(id.endsWith('/') && id.startsWith(root + '/'))) continue;
@@ -93,19 +114,19 @@ async function openReview(entries, { id, root, singleFile }, git, vscode) {
   }
 }
 
-function symbolRange(symbol) {
+function symbolRange(symbol: SymbolInfo) {
   // DocumentSymbol.range contains the full function. selectionRange contains
   // only its name. SymbolInformation uses location.range instead.
   return symbol.range ?? symbol.location?.range;
 }
 
-function toVscodeRange(vscode, range) {
+function toVscodeRange(vscode: VSCode, range: Pick<Range, 'start' | 'end'>) {
   if (!range) return;
   if (range instanceof vscode.Range) return range;
   return new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character);
 }
 
-async function verifyFlowSymbol(node, uri, vscode) {
+async function verifyFlowSymbol(node: Call, uri: Uri, vscode: VSCode) {
   const name = functionName(node.symbol);
   if (!name) throw Error('Use file.js:function() for the flow symbol.');
   let symbols;
@@ -118,7 +139,7 @@ async function verifyFlowSymbol(node, uri, vscode) {
   const line = node.line - 1;
   const endLine = (node.endLine ?? node.line) - 1;
   let foundName = false;
-  function find(items) {
+  function find(items: SymbolInfo[]): Range | undefined {
     for (const symbol of items) {
       if (symbol.name === name || symbol.name.endsWith('.' + name)) {
         foundName = true;
@@ -135,7 +156,7 @@ async function verifyFlowSymbol(node, uri, vscode) {
   return toVscodeRange(vscode, match);
 }
 
-async function resolveFlowTarget(node, snapshot, git, vscode) {
+async function resolveFlowTarget(node: Call, snapshot: Snapshot, git: Git, vscode: VSCode) {
   const head = snapshot.head ?? null;
   if (node.stale || node.tip !== snapshot.target?.tip || (node.base !== undefined && node.base !== head)) throw Error('The flow report is stale. Publish it again.');
   const path = resolve(snapshot.rootPath, node.file);
@@ -170,13 +191,13 @@ async function resolveFlowTarget(node, snapshot, git, vscode) {
   return { uri, range, change, original };
 }
 
-async function openFlowNode(node, snapshot, git, vscode, isCurrent = () => true) {
+async function openFlowNode(node: Call, snapshot: Snapshot, git: Git, vscode: VSCode, isCurrent: () => boolean = () => true) {
   const target = await resolveFlowTarget(node, snapshot, git, vscode);
   if (!isCurrent()) return;
   if (target.original || node.change === 'context') {
     return vscode.commands.executeCommand('vscode.open', target.uri, { selection: target.range });
   }
-  return openDiff(snapshot.rootPath, snapshot.files, snapshot.rootPath, target.change, git, vscode, target.range);
+  return openDiff(snapshot.rootPath, snapshot.files!, snapshot.rootPath, target.change, git, vscode, target.range);
 }
 
-module.exports = { openReview, openFlowNode, resolveFlowTarget };
+export { openReview, openFlowNode, resolveFlowTarget };

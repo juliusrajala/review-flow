@@ -1,12 +1,38 @@
-const { relative, basename } = require('node:path');
-const { open, readFile } = require('node:fs/promises');
-const { constants } = require('node:fs');
-const { createHash } = require('node:crypto');
+import { relative, basename } from 'node:path';
+import { open, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { createHash } from 'node:crypto';
+import type { Change, Repository } from './git.ts';
+import type { Target } from './store.ts';
+
+export type Badge = 'A' | 'R' | 'M' | 'D' | 'U';
+
+export interface FileNode {
+  name: string;
+  change: Change;
+  badge: Badge;
+  head?: string;
+  target?: Target | null;
+  fingerprint?: string | null;
+  added?: number;
+  removed: number;
+  children?: never;
+  skipped?: never;
+}
+
+export interface Folder {
+  name: string;
+  children: Map<string, Folder | FileNode>;
+  added: number;
+  removed: number;
+  skipped: number;
+  badge?: never;
+}
 
 // Status values from the VS Code Git extension.
-const status = { 1: 'A', 3: 'R', 5: 'M', 6: 'D', 7: 'U' };
+const status: Partial<Record<number, Badge>> = { 1: 'A', 3: 'R', 5: 'M', 6: 'D', 7: 'U' };
 
-async function countNewFile(path, budget) {
+async function countNewFile(path: string, budget: { files: number; bytes: number }) {
   if (budget.files-- <= 0 || !budget.bytes) return;
   let file;
   try {
@@ -28,28 +54,32 @@ async function countNewFile(path, budget) {
   }
 }
 
-async function fingerprint(path) {
+async function fingerprint(path: string) {
   try {
     return createHash('sha256').update(await readFile(path)).digest('hex');
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
     return 'unavailable';
   }
 }
 
-function folder(name) {
+function folder(name: string): Folder {
   return { name, children: new Map(), added: 0, removed: 0, skipped: 0 };
 }
 
-function insert(root, path, leaf) {
+function insert(root: Folder, path: string, file: Omit<FileNode, 'name'>) {
   const parts = path.split('/');
-  leaf.name = parts.pop();
+  const leaf = { ...file, name: parts.pop()! };
   let parent = root;
   const ancestors = [root];
   for (const part of parts) {
     const key = part + '/';
-    if (!parent.children.has(key)) parent.children.set(key, folder(part));
-    parent = parent.children.get(key);
+    let child = parent.children.get(key);
+    if (!child?.children) {
+      child = folder(part);
+      parent.children.set(key, child);
+    }
+    parent = child;
     ancestors.push(parent);
   }
   parent.children.set(leaf.name, leaf);
@@ -60,7 +90,7 @@ function insert(root, path, leaf) {
   }
 }
 
-async function review(repo, signal, target) {
+async function review(repo: Repository, signal: AbortSignal, target?: Target | null) {
   const base = repo.rootUri.fsPath;
   const root = folder(basename(base));
   const head = target?.base ?? repo.state.HEAD?.commit;
@@ -96,4 +126,4 @@ async function review(repo, signal, target) {
   return root;
 }
 
-module.exports = { review };
+export { review };

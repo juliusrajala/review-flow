@@ -1,38 +1,55 @@
 'use strict';
+
+type TreeRow = import('../src/extension.ts').TreeRow;
+type ViewState = { selected?: string; toggled?: string[] };
+interface VisibleRow {
+  node: TreeRow;
+  parent: VisibleRow | null;
+  el: HTMLDivElement;
+  expanded: boolean;
+  index: number;
+}
+
+declare function acquireVsCodeApi(): {
+  getState(): ViewState | undefined;
+  setState(state: ViewState): void;
+  postMessage(action: import('../src/extension.ts').TreeAction): void;
+};
+
 const host = acquireVsCodeApi();
-const tree = document.querySelector('#tree');
-const message = document.querySelector('#message');
+const tree = document.querySelector<HTMLElement>('#tree')!;
+const message = document.querySelector<HTMLElement>('#message')!;
 const state = host.getState() ?? {};
 const toggled = new Set(state.toggled);
-const statuses = { A: 'Added', M: 'Modified', U: 'Untracked', R: 'Renamed', D: 'Deleted' };
+const statuses = { '': '', A: 'Added', M: 'Modified', U: 'Untracked', R: 'Renamed', D: 'Deleted' };
 let selected = state.selected;
-let rows = [];
-let roots = [];
-let targets = [];
+let rows: VisibleRow[] = [];
+let roots: TreeRow[] = [];
+let targets: { root: string; base?: string; tip?: string }[] = [];
 
 function save() {
   host.setState({ selected, toggled: [...toggled] });
 }
 
-function span(className, text) {
+function span(className: string, text: string) {
   const element = document.createElement('span');
   element.className = className;
   element.textContent = text;
   return element;
 }
 
-function append(fragment, node, parent, level) {
-  const { id, name, children, added, removed, skipped, badge } = node;
+function append(fragment: DocumentFragment, node: TreeRow, parent: VisibleRow | null, level: number) {
+  const { id, name, children, added, removed, skipped, badge = '' } = node;
   const el = document.createElement('div');
-  const expanded = children && ((level === 1) !== toggled.has(id));
+  const expanded = !!children && ((level === 1) !== toggled.has(id));
   const row = { node, parent, el, expanded, index: rows.length };
   rows.push(row);
-  el.dataset.index = row.index;
+  el.dataset.index = String(row.index);
   el.className = children ? 'folder' : 'file';
   el.setAttribute('role', 'treeitem');
-  el.setAttribute('aria-level', level);
+  el.setAttribute('aria-level', String(level));
   el.tabIndex = -1;
-  if (children) el.setAttribute('aria-expanded', expanded);
+  if (children) el.setAttribute('aria-expanded', String(expanded));
   const label = span('name', name);
   const src = node.icons?.[expanded ? 1 : 0];
   if (src) {
@@ -42,7 +59,7 @@ function append(fragment, node, parent, level) {
     icon.src = src;
     label.prepend(icon);
   }
-  label.style.setProperty('--depth', level - 1);
+  label.style.setProperty('--depth', String(level - 1));
   const detail = [name, statuses[badge], node.threads && node.threads + ' open threads', added && added + ' added', removed && removed + ' removed',
     skipped && skipped + ' not counted', added == null && 'Line count unavailable'].filter(Boolean).join(', ');
   el.title = detail + (children ? ' · Shift+Enter to review' : ' · Shift+click to open separately');
@@ -66,15 +83,15 @@ function append(fragment, node, parent, level) {
   if (expanded) for (const child of children) append(fragment, child, row, level + 1);
 }
 
-function select(row, focus) {
+function select(row: VisibleRow | null | undefined, focus: boolean) {
   if (!row) return;
-  const previous = tree.querySelector('[tabindex="0"]');
+  const previous = tree.querySelector<HTMLElement>('[tabindex="0"]');
   if (previous) {
     previous.tabIndex = -1;
-    previous.setAttribute('aria-selected', false);
+    previous.setAttribute('aria-selected', 'false');
   }
   row.el.tabIndex = 0;
-  row.el.setAttribute('aria-selected', true);
+  row.el.setAttribute('aria-selected', 'true');
   selected = row.node.id;
   if (focus) row.el.focus();
   save();
@@ -88,7 +105,7 @@ function draw(focus = document.hasFocus() && tree.contains(document.activeElemen
   select(rows.find(row => row.node.id === selected) ?? rows[0], focus);
 }
 
-function activate(row, secondary = false) {
+function activate(row: VisibleRow, secondary = false) {
   if (!row.node.children || secondary) {
     let root = row;
     while (root.parent) root = root.parent;
@@ -101,14 +118,16 @@ function activate(row, secondary = false) {
 }
 
 tree.addEventListener('click', event => {
-  const row = rows[event.target.closest('[data-index]')?.dataset.index];
+  if (!(event.target instanceof Element)) return;
+  const row = rows[Number(event.target.closest<HTMLElement>('[data-index]')?.dataset.index)];
   if (!row) return;
   select(row, true);
   activate(row, event.shiftKey || !!event.target.closest('.review'));
 });
 
 tree.addEventListener('keydown', event => {
-  const row = rows[event.target.dataset.index];
+  const target = event.target as HTMLElement;
+  const row = rows[Number(target.dataset.index)];
   if (!row || event.altKey || event.ctrlKey || event.metaKey) return;
   switch (event.key) {
     case 'ArrowDown': select(rows[row.index + 1], true); break;
@@ -129,7 +148,7 @@ tree.addEventListener('keydown', event => {
   event.preventDefault();
 });
 
-function followFile(id) {
+function followFile(id: string) {
   let row = rows.find(row => row.node.id === id);
   if (!row) {
     // Repository rows start expanded. Child folders start collapsed.

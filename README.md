@@ -124,13 +124,28 @@ For read-only access from a terminal, run `node /path/to/review-flow/cli.js list
 Run from the repository root with Git and Node.js 24:
 
 ```sh
-node --test
+npm ci
+npm run qa
+npm run qa:diff
 npm run package
 ```
 
+`npm run qa` checks strict TypeScript types, builds the extension, runs the tests, and analyzes the full codebase with [Fallow](https://github.com/fallow-rs/fallow). Run `npm run qa:fallow` for the analysis alone:
+
+- `fallow` checks dead code, dependencies, duplication, complexity, and maintainability. It also reports hotspots and refactoring priorities. Complexity warnings do not fail the check by default.
+- `fallow architecture` checks import cycles and configured boundaries.
+- `fallow security` reports potential security issues for manual review.
+- `fallow flags` inventories feature flags.
+
+VS Code supplies the `vscode` module at runtime. Fallow uses the entry points in `.fallowrc.json` because VS Code loads the extension and the webview separately.
+
+Two analyses are opt-in. Use `npm run fallow -- mutation --all --plan` to preview mutation testing before running tests against modified code. Semantic similarity analysis requires the matching `fallow-similar-code` companion and a local model.
+
+Run `npm run qa:diff` before you commit. It checks changes against HEAD for dead code, duplication, and complexity. To check a branch, run `npm run fallow -- audit --base <base-commit>` instead.
+
 Tests use disposable data. Packaging downloads a pinned version of `@vscode/vsce` with npm and writes the VSIX to `dist/`. Development builds do not replace archived versions. See [how to add a release](releases/README.md#add-a-release).
 
-- `src/` contains the extension, Git snapshots, navigation, and shared storage. `media/` contains the file tree UI.
-- `reviewServer.js` and `cli.js` are the standalone entry points. `tests/` contains the Node test suite.
+- `npm run build` compiles the extension in `src/` and the file tree in `media/tree.ts` to `out/`. Packaging runs this step automatically.
+- `reviewServer.js` and `cli.js` load TypeScript from `src/` with Node.js 24. Neither command needs a build. Run `node --test` to test the source directly.
 - Both views share one Git comparison per checkout per refresh. Pinned comparisons ignore working-tree status events. Git events wait 300 ms to merge bursts. Manual Git refresh is available on the **Review Changes** header. Comparisons stop when both views are hidden. There is no polling.
 - Each refresh checks up to 64 new files per checkout, at most 256 KiB each and 2 MiB total. These limits apply to Working Tree only. Before the first commit, the extension counts new files only.

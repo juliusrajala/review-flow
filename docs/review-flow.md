@@ -15,10 +15,10 @@ Use `review_publish_flow` to replace the selected report. Describe the implement
   "flows": [{
     "title": "Resolve a thread",
     "nodes": [{
-      "symbol": "reviewServer.js:call()", "file": "reviewServer.js", "line": 58,
+      "symbol": "src/reviewServer.ts:call()", "file": "src/reviewServer.ts", "line": 75,
       "change": "modified", "description": "Handle review_resolve",
       "children": [
-        {"symbol": "src/store.js:resolve()", "file": "src/store.js", "line": 101, "endLine": 107, "change": "modified"}
+        {"symbol": "src/store.ts:resolve()", "file": "src/store.ts", "line": 191, "endLine": 199, "change": "modified"}
       ]
     }]
   }]

@@ -4,9 +4,9 @@ const { mkdir, mkdtemp, readFile, rm, writeFile, symlink } = require('node:fs/pr
 const { randomUUID } = require('node:crypto');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { validateReport, buildFlowTree, flowContext } = require('../src/reviewFlow');
-const { openFlowNode, resolveFlowTarget } = require('../src/multiDiff');
-const { storeFor } = require('../src/store');
+const { validateReport, buildFlowTree, flowContext } = require('../src/reviewFlow.ts');
+const { openFlowNode, resolveFlowTarget } = require('../src/multiDiff.ts');
+const { storeFor } = require('../src/store.ts');
 
 const report = () => ({ base: null, flows: [{ title: 'Resolve', nodes: [{
   symbol: 'reviewServer.js:call()', file: 'reviewServer.js', line: 31, change: 'modified',

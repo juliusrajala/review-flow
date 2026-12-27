@@ -1,8 +1,18 @@
-const { randomUUID } = require('node:crypto');
-const { join, relative } = require('node:path');
-const { tipUri } = require('./targets');
+import type { FSWatcher } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join, relative } from 'node:path';
+import type { CommentReply, CommentThread, ExtensionContext, Range, TextDocument, Uri } from 'vscode';
+import type { Git, Repository } from './git.ts';
+import type { ReviewRecord, Store, Target } from './store.ts';
+import type { Targets } from './targets.ts';
+import type { flowContext } from './reviewFlow.ts';
+import { tipUri } from './targets.ts';
 
-function capture(doc, range, repo, text, flow, target) {
+type Flow = ReturnType<typeof flowContext>;
+export type Comments = ReturnType<typeof registerComments>;
+
+function capture(doc: TextDocument, range: Range | undefined, repo: Repository, text: string, flow: Flow | undefined, target: Target | null): ReviewRecord {
+  if (!range) throw Error('Select a review line first.');
   const start = range.start.line;
   const end = range.end.line;
   if (end >= doc.lineCount) throw Error('The review line range is stale.');
@@ -26,17 +36,17 @@ function capture(doc, range, repo, text, flow, target) {
   };
 }
 
-function registerComments(context, vscode, git, targets) {
+function registerComments(context: ExtensionContext, vscode: typeof import('vscode'), git: Git, targets: Targets) {
   const controller = vscode.comments.createCommentController('reviewFlow', 'Review Flow');
-  const changed = new vscode.EventEmitter();
-  const records = new Map();
-  const stores = new Map();
-  const counts = new Map();
-  const watchers = new Map();
-  const drafts = new Map();
-  const report = error => vscode.window.showErrorMessage('Review Flow: ' + error.message);
+  const changed = new vscode.EventEmitter<void>();
+  const records = new Map<CommentThread, ReviewRecord>();
+  const stores = new Map<string, Promise<Store | undefined>>();
+  const counts = new Map<string, number>();
+  const watchers = new Map<string, FSWatcher>();
+  const drafts = new Map<CommentThread, { flow: Flow; text: string }>();
+  const report = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + (error instanceof Error ? error.message : String(error)));
 
-  function location(uri) {
+  function location(uri: Uri) {
     if (!['file', 'git'].includes(uri.scheme)) return;
     const file = uri.scheme === 'file' ? uri : vscode.Uri.file(uri.fsPath);
     const repo = git.getRepository(file);
@@ -49,7 +59,7 @@ function registerComments(context, vscode, git, targets) {
     return { repo, root, target };
   }
 
-  function display(thread, record) {
+  function display(thread: CommentThread, record: ReviewRecord) {
     if (!records.has(thread)) {
       const file = thread.uri.fsPath;
       counts.set(file, (counts.get(file) ?? 0) + 1);
@@ -60,17 +70,17 @@ function registerComments(context, vscode, git, targets) {
     thread.comments = record.messages.map(body => ({ body, author: { name: 'You' }, mode: vscode.CommentMode.Preview }));
   }
 
-  function remove(thread, notify = true) {
+  function remove(thread: CommentThread, notify = true) {
     if (!records.delete(thread)) return;
     const file = thread.uri.fsPath;
-    const count = counts.get(file) - 1;
+    const count = counts.get(file)! - 1;
     if (count) counts.set(file, count);
     else counts.delete(file);
     thread.dispose();
     if (notify) changed.fire();
   }
 
-  function watchResolutions(root, store) {
+  function watchResolutions(root: string, store: Store) {
     if (watchers.has(root) || !stores.has(root)) return;
     const watcher = store.onResolved(record => {
       for (const [thread, saved] of records) {
@@ -80,7 +90,7 @@ function registerComments(context, vscode, git, targets) {
     watchers.set(root, watcher);
   }
 
-  function load(repo) {
+  function load(repo: Repository) {
     const root = repo.rootUri.fsPath;
     if (repo.rootUri.scheme !== 'file' || stores.has(root)) return;
     const pending = targets.get(root).then(async store => {
@@ -105,7 +115,7 @@ function registerComments(context, vscode, git, targets) {
     pending.catch(report);
   }
 
-  function close(repo) {
+  function close(repo: Repository) {
     const root = repo.rootUri.fsPath;
     stores.delete(root);
     watchers.get(root)?.close();
@@ -132,7 +142,13 @@ function registerComments(context, vscode, git, targets) {
     }
   };
 
-  async function submit({ thread, text }, flow) {
+  // The VS Code declarations do not include hide() in all supported versions.
+  async function collapseReply(thread: CommentThread) {
+    if ('hide' in thread && typeof thread.hide === 'function') await thread.hide();
+    else thread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
+  }
+
+  async function submit({ thread, text }: CommentReply, flow?: Flow) {
     const draft = drafts.get(thread);
     if (draft) {
       flow = draft.flow;
@@ -162,11 +178,11 @@ function registerComments(context, vscode, git, targets) {
     watchResolutions(repo.rootUri.fsPath, store);
     changed.fire();
     // Send the first collapse with the comments. Hiding an empty draft deletes it.
-    if (previous) await thread.hide();
+    if (previous) await collapseReply(thread);
     else thread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
   }
 
-  async function addFlow({ uri, root, flow, text }) {
+  async function addFlow({ uri, root, flow, text }: { uri: Uri; root: string; flow: Flow; text: string }) {
     if (!text?.trim()) throw Error('Enter a comment first.');
     if (location(uri)?.root !== root) throw Error('The call is outside the report checkout.');
     const range = new vscode.Range(flow.range.start - 1, 0, flow.range.end - 1, 0);
@@ -180,20 +196,21 @@ function registerComments(context, vscode, git, targets) {
       thread.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
       thread.contextValue = 'localDraft';
       drafts.set(thread, { flow, text });
-      throw Error('Comment not saved. Your draft is still open. Use Post Local Comment to retry. ' + error.message);
+      throw Error('Comment not saved. Your draft is still open. Use Post Local Comment to retry. ' + (error instanceof Error ? error.message : String(error)));
     }
   }
 
-  async function resolve(thread) {
+  async function resolve(thread: CommentThread) {
     const record = records.get(thread);
     if (!record) return;
-    const store = await stores.get(location(thread.uri)?.root);
+    const place = location(thread.uri);
+    const store = place && await stores.get(place.root);
     if (!store) throw Error('Open the Git checkout before resolving.');
     await store.resolve(record.id);
     remove(thread);
   }
 
-  const command = (name, fn) => vscode.commands.registerCommand('reviewFlow.' + name, arg => fn(arg).catch(report));
+  const command = <T>(name: string, fn: (arg: T) => Promise<void>) => vscode.commands.registerCommand('reviewFlow.' + name, arg => fn(arg).catch(report));
   context.subscriptions.push(controller, changed, command('submit', submit), command('resolve', resolve),
     git.onDidOpenRepository(load), git.onDidCloseRepository(close), { dispose() {
       stores.clear();
@@ -209,4 +226,4 @@ function registerComments(context, vscode, git, targets) {
   return { counts, onChange: changed.event, addFlow };
 }
 
-module.exports = { registerComments };
+export { registerComments };
