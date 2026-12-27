@@ -117,7 +117,7 @@ interface FlowSnapshot {
 }
 
 function buildFlowTree(report: FlowReport | null, snapshot: FlowSnapshot, contentStale = false) {
-  const head = snapshot?.head ?? null;
+  const head = snapshot.head ?? null;
   const baseStale = !!report && (contentStale || report.base !== head || report.tip !== snapshot.target?.tip);
   const calls = new Set<Call>();
   const prefix = snapshot.rootPath + ':' + (snapshot.target ? head + ':' + snapshot.target.tip + ':' : '');

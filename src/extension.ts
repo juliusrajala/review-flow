@@ -159,12 +159,12 @@ function register(view: WebviewView, git: Git, vscode: typeof import('vscode'), 
     lastActive = undefined;
   }
   function receive(message: TreeAction) {
-    if (message?.type === 'ready') {
+    if (message.type === 'ready') {
       ready = true;
       lastActive = undefined;
       if (unsubscribe) render();
       else visibility();
-    } else if (message?.type === 'open' && view.visible) {
+    } else if (message.type === 'open' && view.visible) {
       const target = entries.get(message.root)?.target;
       if (message.tip !== target?.tip || message.base !== target?.base) return;
       return openReview(entries, message, git, vscode).catch(error =>

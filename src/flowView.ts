@@ -165,8 +165,8 @@ function registerFlowView(context: ExtensionContext, vscode: typeof import('vsco
   }
 
   function current(row: Call) {
-    const state = states.get(row?.root);
-    const snapshot = snapshots.entries.get(row?.root);
+    const state = states.get(row.root);
+    const snapshot = snapshots.entries.get(row.root);
     if (!snapshot || snapshot.error || !state?.calls?.has(row)) throw Error('The review changed. Select the call again.');
     return snapshot;
   }
