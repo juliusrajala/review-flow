@@ -93,6 +93,7 @@ test('post, read, restore and resolve without changing the checkout', async t =>
   assert.equal(thread.hidden, undefined);
   await commands['reviewFlow.submit']({ thread, text: 'Please explain.' });
   assert.equal(thread.hidden, true);
+  assert.equal(thread.contextValue, 'localOpen');
   assert.equal(comments.counts.get(uri.fsPath), 1);
   const [summary] = cli('list');
   const record = cli('show', summary.id.slice(0, 8));
@@ -106,6 +107,7 @@ test('post, read, restore and resolve without changing the checkout', async t =>
     flow: { title: 'Resolve a thread', callPath: 'reviewServer.js:call() → store.js:resolve()', symbol: 'store.js:resolve()', range: { start: 2, end: 2 }, side: 'working' },
     text: 'Why persist here?'
   });
+  assert.equal(flowThread.contextValue, 'localOpen');
   assert.equal(flowThread.comments[0].body, 'Why persist here?');
   const flowRecord = await (await storeFor(root, base)).list().then(list => list.find(item => item.flow));
   assert.deepEqual(flowRecord.flow.callPath, 'reviewServer.js:call() → store.js:resolve()');

@@ -176,7 +176,7 @@
       "comments/commentThread/context": [
         {
           "command": "reviewFlow.submit",
-          "when": "commentController == reviewFlow && (commentThread == localOpen || commentThread == localDraft)",
+          "when": "commentController == reviewFlow",
           "group": "inline@1"
         }
       ],

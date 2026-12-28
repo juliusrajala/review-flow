@@ -196,6 +196,11 @@ async function addFlowComment(state: CommentState, { uri, root, flow, text }: { 
   if (placeFor(state, uri)?.root !== root) throw Error('The call is outside the report checkout.');
   const range = new state.vscode.Range(flow.range.start - 1, 0, flow.range.end - 1, 0);
   const thread = state.controller.createCommentThread(uri, range, []);
+  // A new thread has no saved record and no context value yet. Match the
+  // submit action and Enter keybinding, which expect commentThread == localDraft,
+  // so the Post button shows and Enter submits before the first save. A failed
+  // save keeps this value; displayRecord replaces it with localOpen after saving.
+  thread.contextValue = 'localDraft';
   try {
     await submitReply(state, { thread, text }, flow);
     return thread;
