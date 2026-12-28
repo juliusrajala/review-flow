@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { openReview } = require('../src/multiDiff.ts');
+const { openReview, closeReviewsOnTargetChange } = require('../src/multiDiff.ts');
 
 function fixture() {
   const root = '/repo';
@@ -45,6 +45,35 @@ test('folder actions respect path boundaries and single-file actions bypass mult
   assert.equal(await open('/outside/'), undefined);
   assert.deepEqual(await open('/repo/gone', true), ['vscode.open', 'abc:/repo/gone']);
   assert.deepEqual(await open('/repo/src/c', true), ['vscode.open', '/repo/src/c']);
+});
+
+test('target changes close only clean multi-file review tabs for that checkout', async () => {
+  const { open, vscode } = fixture();
+  const active = { tabs: [] };
+  const split = { tabs: [] };
+  const closed = [];
+  vscode.window = { tabGroups: {
+    activeTabGroup: active, all: [active, split],
+    close: async (tabs, preserveFocus) => closed.push({ tabs, preserveFocus })
+  } };
+  let change;
+  closeReviewsOnTargetChange(vscode, { onChange(fn) { change = fn; } });
+  vscode.commands.executeCommand = async (_, diff) => {
+    const tab = { label: diff.title + ' (3 files)', input: { textDiffs: [] } };
+    active.tabs.push(tab);
+    active.activeTab = tab;
+    return tab;
+  };
+  const all = await open('/repo');
+  const folder = await open('/repo/src/');
+  split.tabs.push(active.tabs.pop());
+  const dirty = await open('/repo/src2/');
+  dirty.isDirty = true;
+  active.tabs.push({ ...all }, { label: 'unrelated.js' });
+  await change({ rootUri: { fsPath: '/other' } });
+  assert.equal(closed.length, 0);
+  await change({ rootUri: { fsPath: '/repo' } });
+  assert.deepEqual(closed, [{ tabs: [all, folder], preserveFocus: true }]);
 });
 
 test('fall back to the single diff if the internal command fails', async t => {

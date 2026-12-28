@@ -3,7 +3,7 @@
   "displayName": "Review Flow",
   "description": "Review local Git changes and reported call flows with continuous diffs and private inline comments.",
   "publisher": "local",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "license": "UNLICENSED",
   "categories": [
@@ -17,7 +17,11 @@
     "reviewServer.js",
     "src/package.json",
     "src/reviewServer.ts",
+    "src/reviewReads.ts",
     "src/store.ts",
+    "src/errors.ts",
+    "src/context.ts",
+    "media/review.svg",
     "src/reviewFlow.ts",
     "docs/review-flow.md",
     "docs/review.png"
@@ -67,6 +71,26 @@
     ],
     "commands": [
       {
+        "command": "reviewFlow.editContext",
+        "title": "Review Flow: Edit Local Notes",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "reviewFlow.reviewPull",
+        "title": "Review Flow: Review GitHub PR",
+        "icon": "$(github)"
+      },
+      {
+        "command": "reviewFlow.refreshContext",
+        "title": "Review Flow: Refresh PR Description",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "reviewFlow.backToWorkingTree",
+        "title": "Review Flow: Back to Working Tree",
+        "icon": "$(arrow-left)"
+      },
+      {
         "command": "reviewFlow.selectTarget",
         "title": "Review Flow: Select Review Target",
         "icon": "$(git-compare)"
@@ -109,8 +133,28 @@
     "menus": {
       "view/title": [
         {
+          "command": "reviewFlow.editContext",
+          "when": "view == local.reviewContext && reviewFlow.hasLocal",
+          "group": "navigation@2"
+        },
+        {
+          "command": "reviewFlow.reviewPull",
+          "when": "view == local.reviewContext",
+          "group": "navigation@3"
+        },
+        {
+          "command": "reviewFlow.refreshContext",
+          "when": "view == local.reviewContext && reviewFlow.hasPull",
+          "group": "navigation@2"
+        },
+        {
+          "command": "reviewFlow.backToWorkingTree",
+          "when": "view == local.reviewContext && reviewFlow.hasComparison",
+          "group": "navigation@0"
+        },
+        {
           "command": "reviewFlow.selectTarget",
-          "when": "view == local.reviewFlow || view == local.reviewChanges",
+          "when": "view == local.reviewContext",
           "group": "navigation@1"
         },
         {
@@ -157,6 +201,18 @@
       ],
       "commandPalette": [
         {
+          "command": "reviewFlow.editContext",
+          "when": "reviewFlow.hasLocal"
+        },
+        {
+          "command": "reviewFlow.refreshContext",
+          "when": "reviewFlow.hasPull"
+        },
+        {
+          "command": "reviewFlow.backToWorkingTree",
+          "when": "reviewFlow.hasComparison"
+        },
+        {
           "command": "reviewFlow.refreshFlow",
           "when": "false"
         },
@@ -182,18 +238,26 @@
         }
       ]
     },
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "local-review", "title": "Review", "icon": "media/review.svg" }
+      ]
+    },
     "views": {
-      "scm": [
+      "local-review": [
+        {
+          "id": "local.reviewContext",
+          "type": "webview",
+          "name": "Context"
+        },
         {
           "id": "local.reviewChanges",
           "type": "webview",
-          "name": "Review Changes",
-          "visibility": "collapsed"
+          "name": "Changes"
         },
         {
           "id": "local.reviewFlow",
-          "name": "Review Flow",
-          "visibility": "collapsed"
+          "name": "Flow"
         }
       ]
     }

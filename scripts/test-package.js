@@ -4,6 +4,15 @@ const { join } = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const root = join(__dirname, '..');
+const manifest = require('../package.json');
+const extension = require(join(root, manifest.main));
+assert.equal(typeof extension.activate, 'function');
+const [container] = manifest.contributes.viewsContainers.activitybar;
+assert.match(container.id, /^[a-zA-Z0-9_-]+$/);
+assert.deepEqual(manifest.contributes.views[container.id].map(view => view.id),
+  ['local.reviewContext', 'local.reviewChanges', 'local.reviewFlow']);
+assert(require.cache[join(root, 'out/src/contextView.js')], 'The compiled extension must load the Context view');
+
 const script = readFileSync(join(root, 'out/media/tree.js'), 'utf8');
 assert(!script.includes('Object.defineProperty(exports'));
 assert(!script.includes('require('));

@@ -80,12 +80,14 @@ test('webview opens folders, files, and comparison targets', t => {
   const view = loadTree();
   t.after(() => view.close());
   showChanges(view);
-  view.click('.folder .review');
+  view.click('.repository .review');
+  assert.equal(view.sent.at(-1).id, '/repo');
   assert.equal(view.sent.at(-1).type, 'open');
   assert.equal(view.sent.at(-1).root, '/repo');
   assert.equal(view.sent.at(-1).tip, targets[0].tip);
   assert.equal(view.sent.at(-1).singleFile, false);
-  view.key('ArrowDown');
+  view.click('[title="Review Folder"]');
+  assert.deepEqual(view.sent.at(-1), { type: 'open', ...targets[0], id: '/repo/src/', singleFile: false });
   view.key('ArrowRight');
   view.key('ArrowDown');
   view.key('Enter', { shiftKey: true });

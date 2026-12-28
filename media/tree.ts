@@ -32,16 +32,6 @@ let roots: TreeRow[] = [];
 let targets: Target[] = [];
 let showFolderIndicators = false;
 
-function updateIndicators(row: VisibleRow) {
-  const { node, el, expanded } = row;
-  const interacting = el.classList.contains('interacted');
-  const folder = !!node.children;
-  const counts = !folder || showFolderIndicators || !expanded || interacting;
-  const repository = el.classList.contains('repository');
-  el.classList.toggle('show-indicators', counts);
-  el.classList.toggle('show-review', repository || !folder || interacting);
-}
-
 function save() {
   host.setState({ selected, toggled: [...toggled] });
 }
@@ -174,16 +164,6 @@ function eventRow(event: Event) {
   if (!(event.target instanceof Element)) return;
   const index = event.target.closest<HTMLElement>('[data-index]')?.dataset.index;
   return rows[Number(index)];
-}
-
-for (const name of ['pointerenter', 'pointerleave', 'focusin', 'focusout']) {
-  tree.addEventListener(name, event => {
-    const row = eventRow(event);
-    if (!row) return;
-    const active = name === 'pointerenter' || name === 'focusin';
-    row.el.classList.toggle('interacted', active);
-    updateIndicators(row);
-  });
 }
 
 tree.addEventListener('click', event => {

@@ -38,8 +38,12 @@ body {
 .tree-row:hover { background: var(--vscode-list-hoverBackground); }
 .tree-row:focus { background: var(--vscode-list-activeSelectionBackground); outline: 1px solid var(--vscode-focusBorder); }
 .count, .review { visibility: hidden; }
-.show-indicators .count { visibility: visible; }
-.show-review .review { visibility: visible; }
+.show-indicators .count,
+.show-review .review,
+.tree-row:hover .count,
+.tree-row:hover .review,
+.tree-row:focus-within .count,
+.tree-row:focus-within .review { visibility: visible; }
 .review {
   border: none;
   background: transparent;

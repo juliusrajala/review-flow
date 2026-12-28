@@ -4,6 +4,7 @@ import type { ExtensionContext, QuickPickItem, Uri } from 'vscode';
 import type { Git, Ref, Repository } from './git.ts';
 import type { Checkout, Store, Target } from './store.ts';
 import { storeFor } from './store.ts';
+import { pickPullTarget, type PullSelection } from './pullTarget.ts';
 import { errorMessage } from './errors.ts';
 
 interface State {
@@ -52,14 +53,16 @@ async function revision(vscode: typeof import('vscode'), repo: Repository, refs:
   return { label: commit.hash.slice(0, 8), hash: commit.hash };
 }
 
-async function pickTarget(vscode: typeof import('vscode'), repo: Repository, current?: Target | null): Promise<Target | null | undefined> {
-  const option = await vscode.window.showQuickPick<QuickPickItem & { mode?: Target['kind'] }>([
+async function pickTarget(vscode: typeof import('vscode'), repo: Repository, current?: Target | null): Promise<Target | PullSelection | null | undefined> {
+  const option = await vscode.window.showQuickPick<QuickPickItem & { mode?: Target['kind'] | 'github' }>([
     { label: 'Working Tree', description: 'HEAD and local changes' },
+    { label: 'Review GitHub PR', mode: 'github', description: 'Fetch changes and the PR description' },
     { label: 'Compare Branches', mode: 'branch', description: 'Changes since the common ancestor' },
     { label: 'Compare Commits', mode: 'commits', description: 'Direct comparison of two revisions' }
   ], { title: basename(repo.rootUri.fsPath) + ' · ' + labelFor(current) });
   if (!option) return;
   if (!option.mode) return null;
+  if (option.mode === 'github') return pickPullTarget(vscode, repo);
   const refs = await repo.getRefs({ pattern: ['refs/heads', 'refs/remotes'], sort: 'committerdate', count: 1000 });
   const from = await revision(vscode, repo, refs, '1/2 · Select the base');
   if (!from) return;
@@ -100,9 +103,8 @@ function openRepository(repo: Repository, states: Map<string, State>, changed: {
   state.ready.finally(() => { state.initialized = true; }).catch(report);
 }
 
-// Let the user pick a review target for one repository.
-async function chooseTarget(root: string | undefined, git: Git, vscode: typeof import('vscode'), states: Map<string, State>) {
-  const repos = git.repositories.filter(repo => repo.rootUri.scheme === 'file');
+export async function chooseRepository(vscode: typeof import('vscode'), git: Git, root?: string, include = (_repo: Repository) => true) {
+  const repos = git.repositories.filter(repo => repo.rootUri.scheme === 'file' && include(repo));
   let repo = repos.find(repo => repo.rootUri.fsPath === root);
   if (!repos.length) throw Error('Open a Git checkout first.');
   if (!repo && repos.length === 1) repo = repos[0];
@@ -110,6 +112,19 @@ async function chooseTarget(root: string | undefined, git: Git, vscode: typeof i
     const items = repos.map(repo => ({ label: basename(repo.rootUri.fsPath), description: repo.rootUri.fsPath, repo }));
     repo = (await vscode.window.showQuickPick(items, { title: 'Select a repository' }))?.repo;
   }
+  return repo;
+}
+
+type SelectionMode = 'pick' | 'github' | 'working';
+
+function selectMode(mode: SelectionMode, vscode: typeof import('vscode'), repo: Repository, current?: Target | null) {
+  if (mode === 'working') return null;
+  if (mode === 'github') return pickPullTarget(vscode, repo);
+  return pickTarget(vscode, repo, current);
+}
+
+async function chooseTarget(root: string | undefined, git: Git, vscode: typeof import('vscode'), states: Map<string, State>, mode: SelectionMode) {
+  const repo = await chooseRepository(vscode, git, root, item => mode !== 'working' || !!states.get(item.rootUri.fsPath)?.store?.target);
   if (!repo) return;
   const path = repo.rootUri.fsPath;
   const state = states.get(path);
@@ -117,9 +132,12 @@ async function chooseTarget(root: string | undefined, git: Git, vscode: typeof i
   // Allow a new selection even if a previously saved target cannot load.
   await state.ready.catch(() => {});
   if (!state.refresh) throw Error('Review storage unavailable.');
-  const target = await pickTarget(vscode, repo, state.store?.target);
-  if (target === undefined || states.get(path) !== state) return;
-  await state.checkout!.select(target);
+  const previous = state.store;
+  const selection = await selectMode(mode, vscode, repo, previous?.target);
+  if (selection === undefined || states.get(path) !== state) return;
+  if (previous !== state.store) throw Error('Review target changed. Select again.');
+  if (selection && 'pr' in selection) await state.checkout!.select(selection.target, selection.pr);
+  else await state.checkout!.select(selection);
   state.ready = state.refresh();
   await state.ready;
 }
@@ -130,14 +148,28 @@ function registerTargets(context: ExtensionContext, vscode: typeof import('vscod
   const changed = new vscode.EventEmitter<Repository>();
   const report = (error: unknown) => vscode.window.showErrorMessage('Review Flow: ' + errorMessage(error));
 
+  function updateActions() {
+    const stores = [...states.values()].flatMap(state => state.store ? [state.store] : []);
+    const flags = {
+      hasLocal: stores.some(store => store.target?.kind !== 'github'),
+      hasPull: stores.some(store => store.target?.kind === 'github'),
+      hasComparison: stores.some(store => !!store.target)
+    };
+    for (const [key, value] of Object.entries(flags)) {
+      void vscode.commands.executeCommand('setContext', 'reviewFlow.' + key, value);
+    }
+  }
+
   function open(repo: Repository) {
     openRepository(repo, states, changed, report);
+    states.get(repo.rootUri.fsPath)?.ready.then(updateActions, updateActions);
   }
 
   function close(repo: Repository) {
     const root = repo.rootUri.fsPath;
     states.get(root)?.watcher?.close();
     states.delete(root);
+    updateActions();
   }
 
   async function get(root: string) {
@@ -152,12 +184,15 @@ function registerTargets(context: ExtensionContext, vscode: typeof import('vscod
     return state.store;
   }
 
-  function choose(root?: string) {
-    return chooseTarget(root, git, vscode, states);
+  function choose(mode: SelectionMode, root?: string) {
+    return chooseTarget(root, git, vscode, states, mode).catch(report);
   }
 
   context.subscriptions.push(changed, git.onDidOpenRepository(open), git.onDidCloseRepository(close),
-    vscode.commands.registerCommand('reviewFlow.selectTarget', root => choose(root).catch(report)),
+    changed.event(updateActions),
+    vscode.commands.registerCommand('reviewFlow.selectTarget', root => choose('pick', root)),
+    vscode.commands.registerCommand('reviewFlow.reviewPull', () => choose('github')),
+    vscode.commands.registerCommand('reviewFlow.backToWorkingTree', () => choose('working')),
     { dispose() {
       for (const state of states.values()) state.watcher?.close();
       states.clear();

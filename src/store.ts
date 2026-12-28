@@ -3,10 +3,11 @@ import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, isAbsolute } from 'node:path';
+import { createContextStore, type PullRequest } from './context.ts';
 import { validateReport, type FlowReport, type flowContext } from './reviewFlow.ts';
 
 export interface Target {
-  kind: 'branch' | 'commits';
+  kind: 'branch' | 'commits' | 'github';
   base: string;
   tip: string;
   label: string;
@@ -60,7 +61,7 @@ function validateRecord(root: string, record: ReviewRecord) {
 
 function validateTarget(target: Target | null) {
   if (target === null) return;
-  if (!target || !['branch', 'commits'].includes(target.kind) ||
+  if (!target || !['branch', 'commits', 'github'].includes(target.kind) ||
       ![target.base, target.tip].every(id => typeof id === 'string' && commitId.test(id)) ||
       typeof target.label !== 'string' || /[\x00-\x1f]/.test(target.label) || target.label.length > 1024) {
     throw Error('Invalid review target. Select a comparison again.');
@@ -98,6 +99,12 @@ async function storeFor(checkout: string, base = join(homedir(), '.local/share/r
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return working;
       throw error;
     }
+    // Earlier PR selections used the branch kind and a generated PR label.
+    if (target?.kind === 'branch' && /^#\d+ · .+ → .+$/.test(target.label)) target.kind = 'github';
+    return forTarget(target);
+  }
+
+  async function forTarget(target: Target | null) {
     validateTarget(target);
     if (!target) return working;
     const scoped = join(dir, target.base + '-' + target.tip);
@@ -105,10 +112,14 @@ async function storeFor(checkout: string, base = join(homedir(), '.local/share/r
     return recordsAt(root, scoped, target);
   }
 
-  async function select(target: Target | null) {
+  async function select(target: Target | null, pr?: PullRequest) {
     validateTarget(target);
+    if ((target?.kind === 'github') !== !!pr) throw Error('A GitHub target needs its PR description.');
+    if (pr && pr.head !== target?.tip) throw Error('PR head does not match the review target.');
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw Error('Unsafe review directory.');
+    // Publish the selection only after the comparison has its context.
+    if (pr) await (await forTarget(target)).savePullRequest(pr);
     await replace(dir, 'target.snapshot', target);
   }
 
@@ -124,16 +135,15 @@ async function storeFor(checkout: string, base = join(homedir(), '.local/share/r
   return { ...working, active, select, watchTarget };
 }
 
-// Watch the flow snapshot file and report each change.
-function watchFlowSnapshot(dir: string, loadFlow: () => Promise<FlowReport | null>, notify: (value: FlowReport | null) => void, report: ReportError) {
+function watchSnapshot<T>(dir: string, names: string[], load: () => Promise<T>, notify: (value: T) => void, report: ReportError) {
   let closed = false;
   let watcher: FSWatcher | undefined;
   let version = 0;
   async function callback(_?: string, name?: string | null) {
-    if (closed || (name && name !== 'flow.snapshot')) return;
+    if (closed || (name && !names.includes(name))) return;
     const ticket = ++version;
     try {
-      const value = await loadFlow();
+      const value = await load();
       if (!closed && ticket === version) notify(value);
     } catch (error) {
       if (!closed && ticket === version) report(error);
@@ -193,7 +203,7 @@ function createFlowStore(dir: string, selection: Target | null) {
   }
 
   function onFlowChange(notify: (value: FlowReport | null) => void, report: ReportError) {
-    return watchFlowSnapshot(dir, loadFlow, notify, report);
+    return watchSnapshot(dir, ['flow.snapshot'], loadFlow, notify, report);
   }
 
   return { saveFlow, loadFlow, clearFlow, onFlowChange };
@@ -294,12 +304,13 @@ function createRecordStore(root: string, dir: string, selection: Target | null) 
   }
 
   const flow = createFlowStore(dir, selection);
+  const context = createContextStore(dir, selection, replace, watchSnapshot);
 
-  return { target: selection, list, get, save, resolve, onResolved, ...flow };
+  return { root, target: selection, list, get, save, resolve, onResolved, ...flow, ...context };
 }
 
 function recordsAt(root: string, dir: string, selection: Target | null) {
   return createRecordStore(root, dir, selection);
 }
 
-export { storeFor };
+export { storeFor, type replace, type watchSnapshot };

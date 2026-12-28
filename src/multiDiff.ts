@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
-import type { Range, Uri } from 'vscode';
+import type { Range, Tab, Uri } from 'vscode';
 import type { Git } from './git.ts';
 import type { Entry } from './extension.ts';
 import type { TreeAction } from './contracts.ts';
 import type { Snapshot } from './snapshots.ts';
 import type { Call } from './reviewFlow.ts';
 import type { FileNode } from './review.ts';
-import { tipUri } from './targets.ts';
+import { tipUri, type Targets } from './targets.ts';
 import { functionName } from './reviewFlow.ts';
 
 type VSCode = typeof import('vscode');
@@ -44,6 +44,30 @@ function single(node: FileNode, git: Git, vscode: VSCode, range?: Range) {
   if (!originalUri || !modifiedUri) return vscode.commands.executeCommand('vscode.open', modifiedUri ?? originalUri, ...options);
   const title = node.target?.label ?? 'HEAD ↔ Working Tree';
   return vscode.commands.executeCommand('vscode.diff', originalUri, modifiedUri, node.name + ' (' + title + ')', ...options);
+}
+
+// VS Code does not expose the multi-diff source URI on Tab. Track the tab
+// returned to the foreground by our own open command, not tabs by title alone.
+const reviewTabs = new WeakMap<Tab, string>();
+
+function rememberTab(vscode: VSCode, root: string, title: string) {
+  const tab = vscode.window?.tabGroups?.activeTabGroup.activeTab;
+  if (!tab?.label.startsWith(title)) return;
+  if (tab.input && typeof tab.input === 'object' && 'textDiffs' in tab.input) reviewTabs.set(tab, root);
+}
+
+export function closeReviewsOnTargetChange(vscode: VSCode, targets: Targets) {
+  const groups = vscode.window.tabGroups;
+  return targets.onChange(async repo => {
+    const tabs = groups.all.flatMap(group => group.tabs.filter(tab =>
+      !tab.isDirty && reviewTabs.get(tab) === repo.rootUri.fsPath));
+    if (!tabs.length) return;
+    try {
+      await groups.close(tabs, true);
+    } catch (error) {
+      console.warn('Review Flow: cannot close the previous review', error);
+    }
+  });
 }
 
 // A Git refresh replaces the file map. Do not retain old snapshots.
@@ -95,6 +119,7 @@ async function openDiff(root: string, files: Files, scope: string, node: FileNod
     if (node) return single(node, git, vscode, range);
     return vscode.window.showWarningMessage('Cannot open a continuous diff. Use Shift+click to open one file.');
   }
+  rememberTab(vscode, root, diff.title);
   // Focus can change while VS Code opens the editor. Never move an unrelated cursor.
   if (range && reveal) {
     const editor = vscode.window.activeTextEditor;

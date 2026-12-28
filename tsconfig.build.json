@@ -5,6 +5,7 @@
     "moduleResolution": "node",
     "moduleDetection": "legacy",
     "noEmit": false,
+    "rootDir": ".",
     "outDir": "out"
   },
   "include": ["src/extension.ts"]

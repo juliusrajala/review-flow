@@ -7,9 +7,10 @@ import type { Icons } from './icons.ts';
 import type { Snapshot, Snapshots } from './snapshots.ts';
 import { registerComments, type Comments } from './comments.ts';
 import { loadIcons } from './icons.ts';
-import { openReview } from './multiDiff.ts';
+import { closeReviewsOnTargetChange, openReview } from './multiDiff.ts';
 import { registerTargets, labelFor, targetFragment } from './targets.ts';
 import { createSnapshots } from './snapshots.ts';
+import { registerContextView } from './contextView.ts';
 import { registerFlowView } from './flowView.ts';
 
 export interface Entry extends Pick<Snapshot, 'files' | 'target' | 'error'> {
@@ -47,8 +48,9 @@ function activate(context: ExtensionContext) {
   const snapshots = createSnapshots(git, undefined, targets);
   const comments = registerComments(context, vscode, git, targets);
   let collapseChanges: (() => void) | undefined;
-  context.subscriptions.push(snapshots, refreshCommand(vscode, snapshots),
+  context.subscriptions.push(snapshots, closeReviewsOnTargetChange(vscode, targets), refreshCommand(vscode, snapshots),
     vscode.commands.registerCommand('reviewFlow.collapseAll', () => collapseChanges?.()));
+  registerContextView(context, vscode, git, targets, snapshots);
   registerFlowView(context, vscode, git, snapshots, comments);
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
   const scripts = vscode.Uri.joinPath(context.extensionUri, 'out', 'media');

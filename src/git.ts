@@ -17,6 +17,7 @@ export interface Repository {
   rootUri: Uri;
   state: {
     HEAD?: Ref;
+    remotes: { name: string; fetchUrl?: string }[];
     indexChanges: Change[];
     untrackedChanges: Change[];
     workingTreeChanges: Change[];
@@ -25,7 +26,7 @@ export interface Repository {
   status(): Promise<void>;
   diffBetweenWithStats2(range: string): Promise<(Change & { insertions: number; deletions: number })[]>;
   getRefs(query: { pattern: string[]; sort: 'committerdate'; count: number }): Promise<Ref[]>;
-  getCommit(hash: string): Promise<{ hash: string }>;
+  getCommit(hash: string): Promise<{ hash: string; message: string }>;
   getMergeBase(from: string, to: string): Promise<string | undefined>;
 }
 

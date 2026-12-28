@@ -54,6 +54,7 @@ test('target selection handles repository choices, cancellation, and refresh fai
   const repos = [one, two].map(path => ({ rootUri: file(path) }));
   const listeners = {};
   const commands = {};
+  const flags = {};
   const errors = [];
   let picks = [];
   const vscode = {
@@ -62,7 +63,7 @@ test('target selection handles repository choices, cancellation, and refresh fai
       fire(repo) { listeners.change?.(repo); }
       dispose() {}
     },
-    commands: { registerCommand(name, fn) { commands[name] = fn; return { dispose() {} }; } },
+    commands: { executeCommand(_, key, value) { flags[key] = value; }, registerCommand(name, fn) { commands[name] = fn; return { dispose() {} }; } },
     window: {
       showErrorMessage: message => errors.push(message),
       showQuickPick: async items => picks.shift()(items)
@@ -93,9 +94,22 @@ test('target selection handles repository choices, cancellation, and refresh fai
   listeners.close(repos[0]);
   assert.equal(targets.current(one), undefined);
   await assert.rejects(targets.get(one), /Open the Git checkout/);
+  const checkout = await storeFor(one);
+  await checkout.select({ ...target, kind: 'github' }, { head: tip, title: 'PR' });
   listeners.open(repos[0]);
   listeners.open(repos[0]);
   await targets.get(one);
+  assert.equal(flags['reviewFlow.hasPull'], true);
+  assert.equal(flags['reviewFlow.hasComparison'], true);
+  assert.equal(flags['reviewFlow.hasLocal'], true);
+  listeners.close(repos[1]);
+  assert.equal(flags['reviewFlow.hasLocal'], false);
+  await commands['reviewFlow.backToWorkingTree']();
+  assert.equal((await targets.get(one)).target, null);
+  assert.equal(flags['reviewFlow.hasComparison'], false);
+  assert.equal(flags['reviewFlow.hasPull'], false);
+  assert.equal(flags['reviewFlow.hasLocal'], true);
+  assert.equal(errors.length, 0);
   git.repositories = [];
   await commands['reviewFlow.selectTarget']();
   assert.match(errors.at(-1), /Open a Git checkout/);
