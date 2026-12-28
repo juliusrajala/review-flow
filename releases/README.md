@@ -14,7 +14,7 @@ Each link points to a complete VS Code extension. Download the VSIX and run **Ex
 Keep each published VSIX unchanged. Use a new version even for a small fix.
 
 1. Update `version` in `package.json`.
-2. Run `npm ci`, `npm run qa`, and `npm run package` from the repository root.
+2. Run `pnpm install --frozen-lockfile`, `pnpm run qa`, and `pnpm run package` from the repository root.
 3. Install the new VSIX from `dist/` in a clean VS Code profile. Check both views, comments, and MCP discovery.
 4. Copy only the tested file into `releases/` without overwriting an existing file. For example: `cp -n dist/review-flow-0.1.1.vsix releases/`.
 5. Add a link and release notes at the top of the table. Mention any migration or rollback requirements. Update the download link in the main README.

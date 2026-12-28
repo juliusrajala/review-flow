@@ -6,7 +6,7 @@ Review a working tree, branch, or pair of commits in VS Code without switching b
 
 ## Install the extension
 
-Use desktop VS Code 1.151 or later with Git and the built-in Git extension enabled. The extension runs in VS Code. You do not need npm, a separate Node.js installation, or an AI client to review files and leave comments.
+Use desktop VS Code 1.151 or later with Git and the built-in Git extension enabled. The extension runs in VS Code. You do not need a package manager, a separate Node.js installation, or an AI client to review files and leave comments.
 
 1. Download [review-flow-0.2.0.vsix](releases/review-flow-0.2.0.vsix), or choose a version from the [release archive](releases/README.md).
 2. Open the Command Palette in VS Code (`⇧⌘P` on macOS, `Ctrl+Shift+P` on Linux).
@@ -72,7 +72,7 @@ Use the gutter **+** on the modified side of a changed file, including the read-
 
 ## Connect an agent (optional)
 
-The standalone MCP server needs Git and Node.js 24. It uses standard input and output, not a network port. No `npm install` is required. Keep this repository in a trusted location, separate from the code you review.
+The standalone MCP server needs Git and Node.js 24. It uses standard input and output, not a network port. You do not need to install dependencies. Keep this repository in a trusted location, separate from the code you review.
 
 Add the following to your client's MCP configuration. Replace the example path with the absolute path to this clone. Some clients use `servers` instead of `mcpServers`.
 
@@ -121,32 +121,32 @@ For read-only access from a terminal, run `node /path/to/review-flow/cli.js list
 
 ## Develop and package
 
-Run from the repository root with Git and Node.js 24:
+Use Git, Node.js 24, and pnpm 10.28.1. Run these commands from the repository root:
 
 ```sh
-npm ci
-npm run qa
-npm run qa:diff
-npm run package
+pnpm install --frozen-lockfile
+pnpm run qa
+pnpm run qa:diff
+pnpm run package
 ```
 
-`npm run qa` checks strict TypeScript types, builds the extension, runs all tests with V8 coverage, and analyzes the codebase with [Fallow](https://github.com/fallow-rs/fallow). Run these commands separately when needed:
+`pnpm run qa` checks strict TypeScript types, builds the extension, runs all tests with V8 coverage, and analyzes the codebase with [Fallow](https://github.com/fallow-rs/fallow). Run these commands separately when needed:
 
-- `npm test` runs the tests without collecting coverage.
-- `npm run test:coverage` runs the tests and writes V8 data to `.fallow/coverage/`.
-- `npm run qa:fallow` runs dead-code, dependency, duplication, complexity, maintainability, coverage-gap, CSS, architecture, security, and feature-flag checks.
+- `pnpm test` runs the tests without collecting coverage.
+- `pnpm run test:coverage` runs the tests and writes V8 data to `.fallow/coverage/`.
+- `pnpm run qa:fallow` runs dead-code, dependency, duplication, complexity, maintainability, coverage-gap, CSS, architecture, security, and feature-flag checks.
 
 Fallow uses the measured coverage in `.fallowrc.json`. QA fails if a high-risk function has no matching coverage data. The architecture configuration defines extension, webview, standalone-tool, and test zones. The local policy in `config/review-flow-policy.json` forbids shell and network effects in UI code.
 
-VS Code supplies the `vscode` module at runtime. Fallow uses explicit entry points in `.fallowrc.json` because VS Code loads the extension and webview separately, and this project uses Node's built-in test runner. These entry points can produce `weakened-test` warnings in `npm run qa:diff`. Review them with the configuration change; do not remove required runtime or test roots just to silence the warnings.
+VS Code supplies the `vscode` module at runtime. Fallow uses explicit entry points in `.fallowrc.json` because VS Code loads the extension and webview separately, and this project uses Node's built-in test runner. These entry points can produce `weakened-test` warnings in `pnpm run qa:diff`. Review them with the configuration change; do not remove required runtime or test roots just to silence the warnings.
 
-Two analyses are opt-in. Use `npm run fallow -- mutation --all --plan` to preview mutation testing before running tests against modified code. Semantic similarity analysis requires the matching `fallow-similar-code` companion and a local model.
+Two analyses are opt-in. Use `pnpm run fallow mutation --all --plan` to preview mutation testing before running tests against modified code. Semantic similarity analysis requires the matching `fallow-similar-code` companion and a local model.
 
-Run `npm run qa:diff` before you commit. It checks changes against HEAD for dead code, duplication, and complexity. To check a branch, run `npm run fallow -- audit --base <base-commit>` instead.
+Run `pnpm run qa:diff` before you commit. It checks changes against HEAD for dead code, duplication, and complexity. To check a branch, run `pnpm run fallow audit --base <base-commit>` instead.
 
-Tests use disposable data. Packaging downloads a pinned version of `@vscode/vsce` with npm and writes the VSIX to `dist/`. Development builds do not replace archived versions. See [how to add a release](releases/README.md#add-a-release).
+Tests use disposable data. Packaging downloads a pinned version of `@vscode/vsce` with pnpm and writes the VSIX to `dist/`. Development builds do not replace archived versions. See [how to add a release](releases/README.md#add-a-release).
 
-- `npm run build` compiles the extension in `src/` and the file tree in `media/tree.ts` to `out/`. Packaging runs this step automatically.
-- `reviewServer.js` and `cli.js` load TypeScript from `src/` with Node.js 24. Neither command needs a build. Run `npm test` to test the source directly.
+- `pnpm run build` compiles the extension in `src/` and the file tree in `media/tree.ts` to `out/`. Packaging runs this step automatically.
+- `reviewServer.js` and `cli.js` load TypeScript from `src/` with Node.js 24. Neither command needs a build. Run `pnpm test` to test the source directly.
 - Both views share one Git comparison per checkout per refresh. Pinned comparisons ignore working-tree status events. Git events wait 300 ms to merge bursts. Manual Git refresh is available on the **Review Changes** header. Comparisons stop when both views are hidden. There is no polling.
 - Each refresh checks up to 64 new files per checkout, at most 256 KiB each and 2 MiB total. These limits apply to Working Tree only. Before the first commit, the extension counts new files only.

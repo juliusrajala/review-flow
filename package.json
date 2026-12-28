@@ -202,15 +202,15 @@
     "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.webview.json",
     "typecheck": "tsc --noEmit",
     "fallow": "fallow",
-    "qa": "npm run typecheck && npm run build && npm run test:package && npm run test:coverage && npm run qa:fallow",
+    "qa": "pnpm run typecheck && pnpm run build && pnpm run test:package && pnpm run test:coverage && pnpm run qa:fallow",
     "test": "node --test",
     "test:coverage": "node scripts/test-coverage.js",
     "qa:fallow": "fallow && fallow health --css --coverage-gaps && fallow architecture && fallow security && fallow flags",
     "test:package": "node scripts/test-package.js",
     "qa:diff": "fallow audit --base HEAD",
-    "vscode:prepublish": "npm run build",
-    "package": "mkdir -p dist && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links --out dist/"
+    "package": "pnpm run build && mkdir -p dist && pnpm dlx @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links --out dist/"
   },
+  "packageManager": "pnpm@10.28.1",
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
     "@types/node": "^24.19.5",

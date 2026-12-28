@@ -1,4 +1,5 @@
 node_modules/
+/.tooling/
 *.vsix
 !releases/review-flow-*.vsix
 /dist/
