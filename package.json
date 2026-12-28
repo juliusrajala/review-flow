@@ -3,7 +3,7 @@
   "displayName": "Review Flow",
   "description": "Review local Git changes and reported call flows with continuous diffs and private inline comments.",
   "publisher": "local",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "license": "UNLICENSED",
   "categories": [
