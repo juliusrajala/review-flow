@@ -212,7 +212,7 @@
     "package": "mkdir -p dist && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --allow-missing-repository --skip-license --no-rewrite-relative-links --out dist/"
   },
   "devDependencies": {
-    "@types/jsdom": "^27.0.0",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^24.19.5",
     "@types/vscode": "^1.150.0",
     "fallow": "^4.0.1",
